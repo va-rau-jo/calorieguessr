@@ -2,7 +2,7 @@
 import React from 'react';
 import { DailyFood, FoodItem } from '../types';
 import Button, { ButtonColor } from './Button';
-import { dateToHyphenated } from '../../utils';
+import { dateToHyphenated, dateToUnderscore } from '../../utils';
 
 interface DailyFoodRowItemProps {
 	date?: string;
@@ -35,7 +35,8 @@ export default function DailyFoodRowItem({
 
 	const isExistingItem = Boolean(date && items);
 	const itemsToDisplay = isExistingItem ? items : newFood!.items;
-	const formattedDate = dateToHyphenated(isExistingItem ? date! : newFood!.date);
+	const rawDate = isExistingItem ? date! : newFood!.date;
+	const formattedDate = dateToHyphenated(rawDate);
 
 	return (
 		<div className='rounded-lg shadow p-4 mb-6'>
@@ -43,7 +44,9 @@ export default function DailyFoodRowItem({
 				<input
 					type='date'
 					value={formattedDate}
-					onChange={(e) => setNewFood && setNewFood({ ...newFood!, date: e.target.value })}
+					onChange={(e) =>
+						setNewFood && setNewFood({ ...newFood!, date: dateToUnderscore(e.target.value) })
+					}
 					className='text-white text-2xl font-bold text-center bg-transparent'
 					disabled={isExistingItem}
 				/>
@@ -67,13 +70,15 @@ export default function DailyFoodRowItem({
 								placeholder='Food name'
 								value={item.name}
 								onChange={(e) =>
-									handleItemChange && handleItemChange(formattedDate, index, e.target.value)
+									handleItemChange && handleItemChange(rawDate, index, e.target.value)
 								}
 								className='font-medium w-full'
 							/>
-							<Button onClick={() => handleFetchData!(formattedDate, index)}>Fetch</Button>
+							<Button onClick={() => handleFetchData!(rawDate, index)}>Fetch</Button>
 						</div>
-						{item.calories && <div className='text-gray-600 text-sm'>{item.calories} calories</div>}
+						{item.calories !== null && item.calories !== undefined && (
+							<div className='text-gray-600 text-sm'>{item.calories} calories</div>
+						)}
 					</div>
 				))}
 			</div>

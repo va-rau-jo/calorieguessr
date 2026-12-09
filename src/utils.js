@@ -1,9 +1,24 @@
 export function dateToHyphenated(dateString) {
-	return dateString.replace(/_/g, '-');
+	if (typeof dateString !== 'string') {
+		return '';
+	}
+	const trimmed = dateString.trim();
+	if (/^\d{4}[_-]\d{1,2}[_-]\d{1,2}$/.test(trimmed)) {
+		const [year, month, day] = trimmed.split(/[_-]/);
+		return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+	}
+	return trimmed.replace(/_/g, '-');
+}
+
+export function dateToUnderscore(dateString) {
+	if (typeof dateString !== 'string') {
+		return '';
+	}
+	return dateString.trim().replace(/-/g, '_');
 }
 
 export function stringToUnderscore(string) {
-	return string.replace(/-/g, '_');
+	return dateToUnderscore(string);
 }
 
 /**
@@ -12,32 +27,47 @@ export function stringToUnderscore(string) {
  * @returns Today's date string
  */
 export function getTodaysDateAsUnderscoreString() {
-	const today = new Date(
-		new Date().toLocaleString('en-US', {
-			timeZone: 'America/Los_Angeles',
-		})
-	);
-	const output = `${today.getFullYear()}_${today.getMonth() + 1}_${today.getDate()}`;
-	return output;
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone: 'America/Los_Angeles',
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+	}).formatToParts(new Date());
+	const year = parts.find((p) => p.type === 'year')?.value;
+	const month = parts.find((p) => p.type === 'month')?.value;
+	const day = parts.find((p) => p.type === 'day')?.value;
+	return `${year}_${month}_${day}`;
 }
 
 /**
  * Parse calories from JSON data
  * @param jsonData - JSON data containing food description.
- * @returns Calories as a number
+ * @returns Calories as a number, or null if unavailable
  */
 export function parseCaloriesFromJson(jsonData) {
-	const desc = jsonData['food_description'];
-	console.log(desc);
-	const match = desc.match(/Calories:\s*(\d+)/);
-	let calories = match ? parseInt(match[1], 10) : 0;
+	const item = Array.isArray(jsonData) ? jsonData[0] : jsonData;
+	if (!item || typeof item !== 'object') {
+		return null;
+	}
+	const desc = item['food_description'];
+	if (typeof desc !== 'string') {
+		return null;
+	}
+	const match = desc.match(/Calories:\s*([\d,]+(?:\.\d+)?)/i);
+	if (!match) {
+		return null;
+	}
+	let calories = Math.round(parseFloat(match[1].replace(/,/g, '')));
 
-	const serving = desc.split('Calories')[0];
-	if (serving) {
-		const fraction = serving.split('Per')[1].trim();
-		const multiplier = parseInt(fraction.split('/')[1], 10);
-		if (!isNaN(multiplier)) {
-			calories *= multiplier;
+	const serving = desc.split(/Calories/i)[0];
+	if (serving && serving.includes('Per')) {
+		const afterPer = serving.split('Per')[1].trim();
+		const fractionMatch = afterPer.match(/^1\s*\/\s*(\d+)/);
+		if (fractionMatch) {
+			const multiplier = parseInt(fractionMatch[1], 10);
+			if (!isNaN(multiplier) && multiplier > 0) {
+				calories *= multiplier;
+			}
 		}
 	}
 	return calories;

@@ -29,9 +29,12 @@ const MovingBackground: FC = () => {
 			document.body.appendChild(testDiv);
 
 			const rect = testDiv.getBoundingClientRect();
-			const zoom = 100 / rect.width; // 100px expected / actual rendered width
-
 			document.body.removeChild(testDiv);
+
+			if (rect.width <= 0) {
+				return;
+			}
+			const zoom = 100 / rect.width; // 100px expected / actual rendered width
 
 			// Base blur value that scales with zoom
 			// At 100% zoom (zoom = 1), blur is 4px
@@ -71,8 +74,9 @@ const MovingBackground: FC = () => {
 			style={{ filter: `blur(${blurValue}) grayscale(100%)` }}
 		>
 			{Array.from({ length: MAX_ROWS_ALLOWED }).map((_, index) => {
-				// Randomize the images to avoid repetition
-				const randomizedImages = [...foodImages].sort(() => Math.random() - 0.5);
+				// Rotate images deterministically per row to avoid SSR hydration mismatches
+				const shift = (index * 2) % foodImages.length;
+				const randomizedImages = [...foodImages.slice(shift), ...foodImages.slice(0, shift)];
 				// Duplicate the images for seamless looping - we need 2 identical sets
 				const duplicatedImages = [
 					...randomizedImages,

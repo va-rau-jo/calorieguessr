@@ -67,14 +67,11 @@ async function getFoodDataFromFatSecret(foodName) {
 		await initFatSecretApi();
 	}
 
-	// For testing, uncomment:
-	// return DUMMY_FAT_SECRET_RESPONSE;
-
-	try {
+	const executeSearch = async () => {
 		const body = new URLSearchParams({
 			method: 'foods.search',
 			search_expression: foodName,
-			max_results: 1,
+			max_results: '1',
 			format: 'json',
 		}).toString();
 
@@ -87,12 +84,42 @@ async function getFoodDataFromFatSecret(foodName) {
 			body: body,
 		});
 
+		let data = null;
+		const contentType = response.headers.get('content-type') || '';
+		if (contentType.includes('application/json')) {
+			data = await response.json();
+		} else if (response.ok) {
+			data = await response.json();
+		}
+
+		return { response, data };
+	};
+
+	try {
+		let { response, data } = await executeSearch();
+
+		// Refresh token and retry once on auth/HTTP failure or FatSecret error payload
+		if (!response.ok || data?.error) {
+			const shouldRetry =
+				response.status === 401 ||
+				!response.ok ||
+				Boolean(data?.error);
+
+			if (shouldRetry) {
+				await initFatSecretApi();
+				({ response, data } = await executeSearch());
+			}
+		}
+
 		if (!response.ok) {
 			throw new Error(`HTTP error! status: ${response.status}`);
 		}
 
-		const data = await response.json();
-		return data.foods?.food || null;
+		if (data?.error) {
+			throw new Error(data.error.message || `FatSecret API error (code ${data.error.code})`);
+		}
+
+		return data?.foods?.food || null;
 	} catch (error) {
 		console.error(`Error fetching food data for ${foodName}:`, error);
 		throw error;

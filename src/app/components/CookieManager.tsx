@@ -1,26 +1,38 @@
-
 import { COOKIE_NAME_SCORE } from '../constants';
 import { Game } from '../types';
 
 // Function to set a cookie
 function _setCookie(name: string, value: string, days: number) {
+	if (typeof document === 'undefined') {
+		return;
+	}
 	let expires = '';
 	if (days) {
 		const date = new Date();
 		date.setTime(date.getTime() + days * 24 * 60 * 60 * 1000);
 		expires = '; expires=' + date.toUTCString();
 	}
-	document.cookie = name + '=' + (value || '') + expires + '; path=/';
+	document.cookie = name + '=' + encodeURIComponent(value || '') + expires + '; path=/';
 }
 
 // Function to get a cookie
 function _getCookie(name: string): string | null {
+	if (typeof document === 'undefined') {
+		return null;
+	}
 	const nameEQ = name + '=';
 	const ca = document.cookie.split(';');
 	for (let i = 0; i < ca.length; i++) {
 		let c = ca[i];
 		while (c.charAt(0) === ' ') c = c.substring(1, c.length);
-		if (c.indexOf(nameEQ) === 0) return c.substring(nameEQ.length, c.length);
+		if (c.indexOf(nameEQ) === 0) {
+			const rawValue = c.substring(nameEQ.length, c.length);
+			try {
+				return decodeURIComponent(rawValue);
+			} catch {
+				return rawValue;
+			}
+		}
 	}
 	return null;
 }
@@ -30,20 +42,22 @@ function _getCookie(name: string): string | null {
  * Note: Will not show HttpOnly cookies.
  */
 export function printAllCookies(): void {
+	if (typeof document === 'undefined') {
+		return;
+	}
 	const cookieString: string = document.cookie;
 
 	if (!cookieString) {
 		console.log('No cookies found for the current page/path.');
 		return;
 	}
-	// 2. Split the string into individual cookie entries
-	// The entries are separated by a semicolon and a space (; )
 	const cookies: string[] = cookieString.split(';');
 
 	cookies.forEach((cookie) => {
 		const trimmedCookie = cookie.trim();
-		// Split the cookie into name and value at the first '='
-		const [name, value] = trimmedCookie.split('='); // The regex handles values that contain '='
+		const eqPos = trimmedCookie.indexOf('=');
+		const name = eqPos > -1 ? trimmedCookie.substring(0, eqPos) : trimmedCookie;
+		const value = eqPos > -1 ? trimmedCookie.substring(eqPos + 1) : '';
 		console.log(`Cookie Name: ${name.trim()} | Value: ${value ? value.trim() : ''}`);
 	});
 }
@@ -53,37 +67,31 @@ export function printAllCookies(): void {
  * NOTE: This function may not delete cookies set with a specific sub-path or domain.
  */
 export function deleteAllCookies(): void {
-	// 1. Get the raw cookie string and split it into an array of individual cookies
-	// document.cookie returns a string like "name1=value1; name2=value2"
+	if (typeof document === 'undefined') {
+		return;
+	}
 	const cookies = document.cookie.split(';');
 
-	// 2. Loop through each cookie
 	for (let i = 0; i < cookies.length; i++) {
-		// Trim leading/trailing spaces and find the name part of the cookie
-		// e.g., converts " name1=value1" to "name1"
 		const cookie = cookies[i].trim();
-
-		// Find the position of the first '=' to isolate the name
 		const eqPos = cookie.indexOf('=');
 		const name = eqPos > -1 ? cookie.substring(0, eqPos) : cookie;
-
-		// 3. Delete the cookie by setting its expiration to a time in the past
-		// The key to deletion is: name=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/
-		// We set max-age=0 and path=/ for the broadest deletion attempt.
-		document.cookie = `${name}=; Max-Age=0; path=/;`;
+		if (name) {
+			document.cookie = `${name}=; Max-Age=0; path=/;`;
+		}
 	}
 }
 
 /**
  * Sets a cookie with the game data for the given date string.
  * @param scores - The array of scores to be stored in the cookie.
- * @param dateString - The date string in the format 'YYYY-MM-DD'.
+ * @param dateString - The date string in the format 'YYYY_MM_DD'.
  * @param gameCompleted - Whether the game has been completed.
  */
 export function setGameCookie(
 	scores: number[],
 	dateString: string,
-	gameCompleted: boolean,
+	gameCompleted: boolean
 ) {
 	const cookieValue = JSON.stringify({
 		scores: scores,
@@ -96,21 +104,37 @@ export function setGameCookie(
 
 /**
  * Retrieves the game data for the given date string from the cookie.
- * @param dateString - The date string in the format 'YYYY-MM-DD'.
- * @returns The game data if the cookie exists for the given date, otherwise null.
+ * @param underscoreDate - The date string in the format 'YYYY_MM_DD'.
+ * @returns The game data if the cookie exists and is valid for the given date, otherwise null.
  */
 export function getGameFromCookie(underscoreDate: string): Game | null {
 	const cookieName = COOKIE_NAME_SCORE + '_' + underscoreDate;
 	const cookieValue = _getCookie(cookieName);
-	if (cookieValue) {
-		return JSON.parse(cookieValue);
+	if (!cookieValue) {
+		return null;
 	}
-	return null;
+	try {
+		const parsed = JSON.parse(cookieValue) as Partial<Game>;
+		if (
+			!parsed ||
+			typeof parsed !== 'object' ||
+			!Array.isArray(parsed.scores) ||
+			!parsed.scores.every((s) => typeof s === 'number' && Number.isFinite(s))
+		) {
+			return null;
+		}
+		return {
+			scores: parsed.scores,
+			gameCompleted: Boolean(parsed.gameCompleted),
+		};
+	} catch {
+		return null;
+	}
 }
 
 /**
  * Retrieves the scores for the given date string from the cookie.
- * @param dateString - The date string in the format 'YYYY-MM-DD'.
+ * @param underscoreDate - The date string in the format 'YYYY_MM_DD'.
  * @returns The array of scores if the cookie exists for the given date, otherwise null.
  */
 export function getScoresFromCookie(underscoreDate: string): number[] | null {

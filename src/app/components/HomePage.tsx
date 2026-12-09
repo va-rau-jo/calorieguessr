@@ -22,7 +22,7 @@ export default function HomePage({ loading, startGameCallback }: HomePageProps) 
 			<MovingBackground />
 
 			{user ? (
-				<div className='flex absolute top-4 right-4'>
+				<div className='flex absolute top-4 right-4 z-20 space-x-2'>
 					<Button
 						onClick={signOut}
 						color={ButtonColor.Secondary}
@@ -33,7 +33,7 @@ export default function HomePage({ loading, startGameCallback }: HomePageProps) 
 					</Button>
 					{isAdmin && (
 						<Button
-							onClick={() => (window.location.href = '/admin')}
+							onClick={() => router.push('/admin')}
 							color={ButtonColor.Secondary}
 							size={ButtonSize.Small}
 							round={ButtonRound.Large}
@@ -56,22 +56,24 @@ export default function HomePage({ loading, startGameCallback }: HomePageProps) 
 					)}
 				</div>
 			) : (
-				<Button
-					onClick={signIn}
-					color={ButtonColor.Secondary}
-					size={ButtonSize.Small}
-					round={ButtonRound.Large}
-				>
-					Sign In
-				</Button>
+				<div className='flex absolute top-4 right-4 z-20'>
+					<Button
+						onClick={signIn}
+						color={ButtonColor.Secondary}
+						size={ButtonSize.Small}
+						round={ButtonRound.Large}
+					>
+						Sign In
+					</Button>
+				</div>
 			)}
 
 			{/* Main container for the landing page content */}
-			<main className='select-none absolute w-full max-w-2xl bg-slate-800 py-8 rounded-3xl shadow-2xl flex flex-col items-center text-center space-y-8'>
+			<main className='select-none z-10 absolute w-full max-w-2xl bg-slate-800 py-8 rounded-3xl shadow-2xl flex flex-col items-center text-center space-y-8'>
 				<div className='flex flex-col items-center space-y-4'>
 					<img src='/title.svg' alt='CalorieGuessr logo' />
 					<p className='text-lg text-slate-300 max-w-lg leading-relaxed'>
-						Guess calories of fast foods. Looks can be deceving 👀
+						Guess calories of fast foods. Looks can be deceiving 👀
 					</p>
 				</div>
 				{/* Buttons container */}

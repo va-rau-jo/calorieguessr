@@ -14,8 +14,9 @@ const getScoreColor = (score: number) => {
 	const endGreen = 128;
 	const endBlue = 0;
 
-	// Calculate the score's proportion of the total range
-	const proportion = score / 1000;
+	// Calculate the score's proportion of the total range, clamped to [0, 1]
+	const safeScore = Number.isFinite(score) ? score : 0;
+	const proportion = Math.max(0, Math.min(1, safeScore / 1000));
 
 	// Linearly interpolate each color component
 	const redValue = Math.floor(startRed + (endRed - startRed) * proportion);
@@ -26,14 +27,10 @@ const getScoreColor = (score: number) => {
 };
 
 export default function ScoreBubble({ scores, index }: ScoreBubbleProps) {
-	const scoreColors = scores.map((score) => getScoreColor(score));
-	const score = scores[index];
+	const score = scores[index] ?? 0;
+	const backgroundColor = getScoreColor(score);
 	return (
-		<span
-			key={index}
-			className='px-1 py-1 rounded-[1vw] w-14 text-center'
-			style={{ backgroundColor: scoreColors[index] }}
-		>
+		<span className='px-1 py-1 rounded-[1vw] w-14 text-center' style={{ backgroundColor }}>
 			{score}
 		</span>
 	);

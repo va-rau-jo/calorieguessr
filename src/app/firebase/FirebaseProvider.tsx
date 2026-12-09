@@ -1,18 +1,24 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { initializeApp } from 'firebase/app';
-import { onAuthStateChanged, getAuth, User, signOut as firebaseSignOut } from 'firebase/auth';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import {
+	onAuthStateChanged,
+	getAuth,
+	User,
+	signOut as firebaseSignOut,
+	signInWithPopup,
+	GoogleAuthProvider,
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import { firebaseConfig } from './config';
-import { signInWithPopup, GoogleAuthProvider } from 'firebase/auth';
 
 interface FirebaseContextType {
 	auth: ReturnType<typeof getAuth> | null;
 	db: ReturnType<typeof getFirestore> | null;
 	firebaseConfig: typeof firebaseConfig;
 	// Google Sign In Fields
-	isLoading: boolean | null;
+	isLoading: boolean;
 	user: User | null;
 	signIn: () => Promise<void>;
 	signOut: () => Promise<void>;
@@ -33,7 +39,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 	// Google Sign In
 	const [user, setUser] = useState<User | null>(null);
 	// Firebase Setup
-	const [firebaseApp, setFirebaseApp] = useState<ReturnType<typeof initializeApp> | null>(null);
 	const [db, setDb] = useState<ReturnType<typeof getFirestore> | null>(null);
 	const [auth, setAuth] = useState<ReturnType<typeof getAuth> | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
@@ -46,12 +51,10 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
 		try {
 			const userCredential = await signInWithPopup(auth, googleProvider);
-			const user = userCredential.user;
-			setUser(user);
+			setUser(userCredential.user);
 		} catch (error: unknown) {
 			if (error instanceof Error) {
-				const errorMessage = error.message;
-				console.error('Error signing up:', errorMessage);
+				console.error('Error signing up:', error.message);
 			}
 		}
 	};
@@ -66,20 +69,15 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 	// Firebase Initialization and Auth State Management
 	useEffect(() => {
 		try {
-			let appInstance: ReturnType<typeof initializeApp>;
-			if (!firebaseApp) {
-				appInstance = initializeApp(firebaseConfig);
-				setFirebaseApp(appInstance);
-			} else {
-				appInstance = firebaseApp;
-			}
+			const appInstance: FirebaseApp =
+				getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 			setDb(getFirestore(appInstance));
 			const firebaseAuth = getAuth(appInstance);
 			setAuth(firebaseAuth);
 
-			const unsubscribe = onAuthStateChanged(firebaseAuth, (user) => {
-				setUser(user);
+			const unsubscribe = onAuthStateChanged(firebaseAuth, (authUser) => {
+				setUser(authUser);
 				setIsLoading(false);
 			});
 
@@ -88,7 +86,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 			console.error('Failed to initialize Firebase or authentication:', error);
 			setIsLoading(false);
 		}
-	}, [firebaseApp]);
+	}, []);
 
 	const contextValue: FirebaseContextType = {
 		db,
@@ -99,10 +97,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 		signIn,
 		signOut,
 	};
-
-	if (isLoading) {
-		return null;
-	}
 
 	return <FirebaseContext.Provider value={contextValue}>{children}</FirebaseContext.Provider>;
 }

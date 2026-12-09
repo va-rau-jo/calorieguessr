@@ -1,18 +1,19 @@
 /* eslint-disable @next/next/no-img-element */
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import ScoreDisplay from '../components/ScoreDisplay';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../firebase/config';
 import { FoodItem } from '../types';
 import { getScoresFromCookie, setGameCookie } from '../components/CookieManager';
 import { getTodaysDateAsUnderscoreString } from '../../utils';
+import { fetchDailyFoodByDate } from '../firebase/dailyFoods';
 import { FinalScorePage } from '../components/FinalScorePage';
 import Button, { ButtonColor, ButtonRound, ButtonSize } from '../components/Button';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-export default function Home() {
+const SCORE_ANIMATION_DURATION_MS = 1000;
+
+function PlayPageContent() {
 	const router = useRouter();
 	const searchParams = useSearchParams();
 
@@ -22,40 +23,64 @@ export default function Home() {
 	const [userGuess, setUserGuess] = useState('');
 	const [score, setScore] = useState<number | null>(null);
 	const [showAnswer, setShowAnswer] = useState(false);
-	const [loading, setLoading] = useState(false);
+	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [pointsGained, setPointsGained] = useState<number | null>(null);
-	// The user's past scores
 	const [scores, setScores] = useState<number[]>([]);
 	const [showFinalScore, setShowFinalScore] = useState(false);
 	const [gameDateString, setGameDateString] = useState('');
 
-	// --- Animation refs/state ---
+	// Animation and timer refs
 	const animFrameRef = useRef<number | null>(null);
 	const animStartRef = useRef<number | null>(null);
 	const animInitialPointsRef = useRef<number>(0);
 	const animStartScoreRef = useRef<number>(0);
-	const startPointsAnimationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-	const SCORE_ANIMATION_DURATION_MS = 1000;
+	const startPointsAnimationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const endPointsAnimationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	// Initialize game data on component mount
+	const clearAllTimers = useCallback(() => {
+		if (animFrameRef.current !== null) {
+			cancelAnimationFrame(animFrameRef.current);
+			animFrameRef.current = null;
+		}
+		if (startPointsAnimationTimeoutRef.current !== null) {
+			clearTimeout(startPointsAnimationTimeoutRef.current);
+			startPointsAnimationTimeoutRef.current = null;
+		}
+		if (endPointsAnimationTimeoutRef.current !== null) {
+			clearTimeout(endPointsAnimationTimeoutRef.current);
+			endPointsAnimationTimeoutRef.current = null;
+		}
+	}, []);
+
+	const navigateBack = useCallback(() => {
+		if (typeof window !== 'undefined' && window.history.length > 1) {
+			router.back();
+		} else {
+			router.push('/');
+		}
+	}, [router]);
+
+	// Initialize game data on mount or when searchParams change
 	useEffect(() => {
-		const startGame = async (gameDateString: string, questions: FoodItem[]) => {
-			const scores = getScoresFromCookie(gameDateString);
-			if (scores) {
-				// Resume from the saved cookie state.
-				setScore(scores.reduce((sum: number, score: number) => sum + score, 0));
-				setScores(scores);
-				if (scores.length === questions.length) {
-					// Show the final score if all questions have been answered
+		let cancelled = false;
+		clearAllTimers();
+
+		const startGame = (resolvedDate: string, items: FoodItem[]) => {
+			const savedScores = getScoresFromCookie(resolvedDate);
+			if (savedScores) {
+				const clampedScores = savedScores.slice(0, items.length);
+				setScore(clampedScores.reduce((sum: number, val: number) => sum + val, 0));
+				setScores(clampedScores);
+				if (clampedScores.length >= items.length) {
 					setShowFinalScore(true);
-					return;
-				} else {
-					setCurrentQuestionIndex(scores.length);
-					setGameStarted(true);
-					setShowFinalScore(false);
+					setGameStarted(false);
 					return;
 				}
+				setCurrentQuestionIndex(clampedScores.length);
+				setGameStarted(true);
+				setShowFinalScore(false);
+				return;
 			}
 			// No cookie, start a new game.
 			setGameStarted(true);
@@ -67,93 +92,85 @@ export default function Home() {
 
 		const initializeGame = async () => {
 			setLoading(true);
+			setError(null);
+			setShowAnswer(false);
+			setPointsGained(null);
+			setUserGuess('');
 
 			try {
-				// Set the current game's date to either today or the provided past game
-				const dateString = searchParams.get('date') || getTodaysDateAsUnderscoreString();
-				setGameDateString(dateString);
+				const requestedDate = searchParams.get('date') || getTodaysDateAsUnderscoreString();
+				const result = await fetchDailyFoodByDate(requestedDate);
+				if (cancelled) return;
 
-				console.log(dateString);
-
-				// Fetch the questions for the current game date from Firebase
-				const docRef = doc(db, 'dailyFoods', dateString);
-				const docSnap = await getDoc(docRef);
-				if (docSnap.exists()) {
-					const data = docSnap.data();
-					if (data) {
-						setQuestions(data.foods);
-						startGame(dateString, data.foods);
-					} else {
-						setError('Invalid data format received from database');
-					}
-				} else {
+				if (!result || result.items.length === 0) {
 					setError('No questions available for this date');
+					return;
 				}
+
+				setGameDateString(result.resolvedDate);
+				setQuestions(result.items);
+				startGame(result.resolvedDate, result.items);
 			} catch (err) {
+				if (cancelled) return;
 				setError(err instanceof Error ? err.message : 'Failed to load questions');
 				console.error(err);
 			} finally {
-				setLoading(false);
+				if (!cancelled) {
+					setLoading(false);
+				}
 			}
 		};
-		initializeGame();
-	}, [questions.length, searchParams]); // Re-run when search params change
 
-	// Clean up animation on unmount or when showAnswer toggles away
+		initializeGame();
+
+		return () => {
+			cancelled = true;
+		};
+	}, [searchParams, clearAllTimers]);
+
+	// Clean up animation frames and timeouts on unmount
 	useEffect(() => {
 		return () => {
-			if (animFrameRef.current !== null) {
-				cancelAnimationFrame(animFrameRef.current);
-				animFrameRef.current = null;
-			}
+			clearAllTimers();
 		};
-	}, []);
+	}, [clearAllTimers]);
 
-	// Start the points/score animation (exactly 1000ms, linear)
-	const startPointsAnimation = (initialPoints: number) => {
-		// Guard: nothing to animate
-		if (initialPoints === null || initialPoints <= 0) {
-			// Ensure the UI reflects zero points added and unchanged score
+	// Start the points/score animation (1000ms linear)
+	const startPointsAnimation = (initialPoints: number, baselineScore: number) => {
+		if (initialPoints <= 0) {
 			setPointsGained(null);
-			setScores((s) => [...s, initialPoints]);
 			return;
 		}
 
-		// Capture starting values once
-		animInitialPointsRef.current = initialPoints;
-		animStartScoreRef.current = score ?? 0;
-		animStartRef.current = null;
-
-		// Cancel any previous animation before starting a new one
 		if (animFrameRef.current !== null) {
 			cancelAnimationFrame(animFrameRef.current);
-			setScores((s) => [...s, initialPoints]);
 			animFrameRef.current = null;
 		}
+
+		animInitialPointsRef.current = initialPoints;
+		animStartScoreRef.current = baselineScore;
+		animStartRef.current = null;
 
 		const tick = (now: number) => {
 			if (animStartRef.current === null) animStartRef.current = now;
 			const elapsed = now - animStartRef.current;
-			const t = Math.min(elapsed / SCORE_ANIMATION_DURATION_MS, 1); // 0..1
+			const t = Math.min(elapsed / SCORE_ANIMATION_DURATION_MS, 1);
 
-			// Linear interpolation of remaining points
 			const remaining = Math.round(animInitialPointsRef.current * (1 - t));
 			const gained = animInitialPointsRef.current - remaining;
 
-			// Update state atomically based on captured baselines
 			setPointsGained(remaining);
 			setScore(animStartScoreRef.current + gained);
 
 			if (t < 1) {
 				animFrameRef.current = requestAnimationFrame(tick);
 			} else {
-				// Ensure exact final values
-				setTimeout(() => {
-					setPointsGained(null);
-					setScores((s) => [...s, initialPoints]);
-				}, 1000);
 				setScore(animStartScoreRef.current + animInitialPointsRef.current);
 				animFrameRef.current = null;
+				endPointsAnimationTimeoutRef.current = setTimeout(() => {
+					setPointsGained(null);
+					endPointsAnimationTimeoutRef.current = null;
+				}, 1000);
 			}
 		};
 
@@ -162,83 +179,83 @@ export default function Home() {
 
 	// Handle the user's guess
 	const handleGuess = () => {
-		if (!userGuess) {
+		if (showAnswer || !userGuess.trim()) {
 			return;
 		}
-		const guess = parseInt(userGuess, 10);
-		if (isNaN(guess)) {
+		const parsed = Number(userGuess.trim());
+		if (!Number.isFinite(parsed) || parsed < 0) {
+			return;
+		}
+		const guess = Math.round(parsed);
+
+		const currentQuestion = questions[currentQuestionIndex];
+		if (
+			!currentQuestion ||
+			currentQuestion.calories === null ||
+			currentQuestion.calories === undefined
+		) {
 			return;
 		}
 
-		const actual = questions[currentQuestionIndex].calories;
-		const points = Math.max(0, 1000 - Math.abs(actual! - guess));
+		const actual = currentQuestion.calories;
+		const points = Math.max(0, 1000 - Math.abs(actual - guess));
+		const baselineScore = score ?? 0;
 
+		clearAllTimers();
 		setShowAnswer(true);
 
 		const newScores = [...scores, points];
+		setScores(newScores);
 		const gameCompleted = currentQuestionIndex === questions.length - 1;
 		setGameCookie(newScores, gameDateString, gameCompleted);
 
 		// Initialize points (display starting value) and kick off animation
 		setPointsGained(points);
 		startPointsAnimationTimeoutRef.current = setTimeout(() => {
-			startPointsAnimation(points);
+			startPointsAnimationTimeoutRef.current = null;
+			startPointsAnimation(points, baselineScore);
 		}, 1000);
 	};
 
 	const nextQuestion = () => {
-		// Ensure any running animation is stopped
-		if (animFrameRef.current !== null) {
-			cancelAnimationFrame(animFrameRef.current);
-			animFrameRef.current = null;
-		}
-		if (startPointsAnimationTimeoutRef.current !== null) {
-			clearTimeout(startPointsAnimationTimeoutRef.current);
-			startPointsAnimationTimeoutRef.current = null;
-		}
+		clearAllTimers();
 
 		setShowAnswer(false);
 		setUserGuess('');
-		setScore((prevScore) => (prevScore ?? 0) + (pointsGained ?? 0));
+		setScore(scores.reduce((sum, val) => sum + val, 0));
 		setPointsGained(null);
 
 		if (currentQuestionIndex < questions.length - 1) {
-			const newIndex = currentQuestionIndex + 1;
-			setCurrentQuestionIndex(newIndex);
+			setCurrentQuestionIndex(currentQuestionIndex + 1);
 		} else {
 			setShowFinalScore(true);
 			setGameStarted(false);
 		}
 	};
 
-	// Display fnial score page if we have loaded from Firebase (images are fetched)
 	if (!loading && showFinalScore) {
 		return (
 			<FinalScorePage
 				score={score ?? 0}
 				scores={scores}
 				questions={questions}
-				backCallback={() => {
-					router.back();
-				}}
+				backCallback={navigateBack}
 			/>
 		);
 	}
 
-	// Display error page if we have an error (or no questions for today)
 	if (error) {
 		return (
 			<main className='flex w-full flex-col items-center justify-center p-24'>
 				<p className='text-red-500 mb-4'>{error}</p>
-				<Button onClick={() => router.back()} size={ButtonSize.Large} round={ButtonRound.Large}>
+				<Button onClick={navigateBack} size={ButtonSize.Large} round={ButtonRound.Large}>
 					← Back
 				</Button>
 			</main>
 		);
 	}
 
-	// Display loading page if we are loading questions or images
-	if ((!gameStarted && !showFinalScore) || loading) {
+	if ((!gameStarted && !showFinalScore) || loading || !questions[currentQuestionIndex]) {
 		return (
 			<main className='flex w-full flex-col items-center justify-center p-24'>Loading...</main>
 		);
@@ -255,7 +272,7 @@ export default function Home() {
 					<ScoreDisplay score={score ?? 0} pointsGained={pointsGained} scores={scores} />
 				</div>
 				<div className='text-2xl fixed left-8 flex justify-center pb-6 pt-8'>
-					<Button onClick={() => router.back()} round={ButtonRound.Large}>
+					<Button onClick={navigateBack} round={ButtonRound.Large}>
 						← Back
 					</Button>
 				</div>
@@ -322,5 +339,17 @@ export default function Home() {
 				</div>
 			</div>
 		</main>
+	);
+}
+
+export default function PlayPage() {
+	return (
+		<Suspense
+			fallback={
+				<main className='flex w-full flex-col items-center justify-center p-24'>Loading...</main>
+			}
+		>
+			<PlayPageContent />
+		</Suspense>
 	);
 }

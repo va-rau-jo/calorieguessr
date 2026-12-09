@@ -2,11 +2,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
-import { db } from '../firebase/config';
 import { useRouter } from 'next/navigation';
-import { FoodItem, Game, mapFirebaseFoodItem } from '../types';
+import { FoodItem, Game } from '../types';
 import { dateToHyphenated } from '../../utils';
+import { fetchAllDailyFoods } from '../firebase/dailyFoods';
 import { getGameFromCookie } from '../components/CookieManager';
 import Button, { ButtonColor, ButtonRound } from '../components/Button';
 import ScoreBubble from '../components/ScoreBubble';
@@ -18,48 +17,73 @@ type PastGame = {
 	game: Game | null;
 };
 
+function getCookieForDate(dateString: string): Game | null {
+	const direct = getGameFromCookie(dateString);
+	if (direct) return direct;
+
+	if (/^\d{4}_\d{1,2}_\d{1,2}$/.test(dateString)) {
+		const [year, month, day] = dateString.split('_');
+		const padded = `${year}_${month.padStart(2, '0')}_${day.padStart(2, '0')}`;
+		if (padded !== dateString) {
+			const paddedGame = getGameFromCookie(padded);
+			if (paddedGame) return paddedGame;
+		}
+		const unpadded = `${year}_${parseInt(month, 10)}_${parseInt(day, 10)}`;
+		if (unpadded !== dateString) {
+			const unpaddedGame = getGameFromCookie(unpadded);
+			if (unpaddedGame) return unpaddedGame;
+		}
+	}
+
+	return null;
+}
+
 export default function PastGamesPage() {
 	const [pastGames, setPastGames] = useState<PastGame[]>([]);
 	const router = useRouter();
 
 	useEffect(() => {
+		let cancelled = false;
+
 		const fetchDates = async () => {
 			try {
-				const dailyFoodsRef = collection(db, 'dailyFoods');
-				const q = query(dailyFoodsRef, orderBy('__name__', 'desc'));
-				const querySnapshot = await getDocs(q);
+				const entries = await fetchAllDailyFoods();
+				if (cancelled) return;
 
-				const pastGames: PastGame[] = [];
-				querySnapshot.forEach((doc) => {
-					const underscoreDate = doc.id;
-					const game = getGameFromCookie(underscoreDate);
-					pastGames.push({
-						date: underscoreDate,
-						items: doc
-							.data()
-							.foods.map((item: { name: string; calories: number; imageUrl: string }) =>
-								mapFirebaseFoodItem(item)
-							),
-						game: game,
-					});
-				});
-				setPastGames(pastGames);
+				const games: PastGame[] = entries.map((entry) => ({
+					date: entry.date,
+					items: entry.items,
+					game: getCookieForDate(entry.date),
+				}));
+				setPastGames(games);
 			} catch (error) {
 				console.error('Error fetching past games:', error);
 			}
 		};
 
 		fetchDates();
+
+		return () => {
+			cancelled = true;
+		};
 	}, []);
 
 	const handleDateClick = (date: string) => {
 		router.push(`/play?date=${date}`);
 	};
 
+	const navigateBack = () => {
+		if (typeof window !== 'undefined' && window.history.length > 1) {
+			router.back();
+		} else {
+			router.push('/');
+		}
+	};
+
 	return (
 		<div className='container mx-auto px-4 py-8'>
 			<Button
-				onClick={() => router.back()}
+				onClick={navigateBack}
 				round={ButtonRound.Large}
 				additionalClassNames='absolute top-4 left-4'
 			>
@@ -87,16 +111,21 @@ export default function PastGamesPage() {
 						</div>
 						<div className='flex flex-1 space-x-4 items-center justify-center'>
 							{pastGame.game ? (
-								pastGame.game.scores.map((s, i) => (
-									<div key={i} className='flex flex-col items-center'>
-										<img
-											src={pastGame.items[i].imageUrl}
-											alt={pastGame.items[i].name}
-											className='border border-black border-2 w-24 h-24 object-cover rounded-lg mb-2'
-										/>
-										<ScoreBubble index={i} scores={pastGame.game!.scores!} />
-									</div>
-								))
+								pastGame.game.scores.map((_, i) => {
+									const foodItem = pastGame.items[i];
+									return (
+										<div key={i} className='flex flex-col items-center'>
+											{foodItem?.imageUrl && (
+												<img
+													src={foodItem.imageUrl}
+													alt={foodItem.name}
+													className='border border-black border-2 w-24 h-24 object-cover rounded-lg mb-2'
+												/>
+											)}
+											<ScoreBubble index={i} scores={pastGame.game!.scores} />
+										</div>
+									);
+								})
 							) : (
 								<div>
 									<Button color={ButtonColor.Blue} onClick={() => handleDateClick(pastGame.date)}>

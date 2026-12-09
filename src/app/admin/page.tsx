@@ -1,37 +1,62 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { db } from '../firebase/config';
 import { collection, getDocs, setDoc, doc, getDoc, Firestore } from 'firebase/firestore';
 import { useFirebase } from '../firebase/FirebaseProvider';
-import { DailyFood, mapFirebaseFoodItem } from '../types';
+import { DailyFood, FoodItem, mapFirebaseFoodItem } from '../types';
 import Button from '../components/Button';
-import { dateToUnderscore, parseCaloriesFromJson } from '../../utils';
+import {
+	dateToUnderscore,
+	getTodaysDateAsUnderscoreString,
+	parseCaloriesFromJson,
+} from '../../utils';
 import DailyFoodRowItem from '../components/DaillyFoodRowItem';
 
+const ADMIN_EMAIL = 'victor@lunenetworks.com';
+
+const createEmptyItems = (): FoodItem[] =>
+	Array.from({ length: 10 }, () => ({ name: '', calories: null, imageUrl: '' }));
+
+const padItemsToIndex = (items: FoodItem[], index: number): FoodItem[] => {
+	const padded = [...items];
+	while (padded.length <= index) {
+		padded.push({ name: '', calories: null, imageUrl: '' });
+	}
+	return padded;
+};
+
+const toSafeFoodItemDocId = (foodName: string): string =>
+	foodName.trim().toLowerCase().replace(/\//g, '-');
+
 export default function AdminPage() {
+	const router = useRouter();
 	const [dailyFoods, setDailyFoods] = useState<DailyFood[]>([]);
-	const date = new Date().toISOString().split('T')[0].replace(/-/g, '_');
+	const [saveError, setSaveError] = useState<string | null>(null);
 	const [newFood, setNewFood] = useState<DailyFood>({
-		date: date,
-		items: Array(10).fill({ name: '', imageUrl: '' }),
+		date: getTodaysDateAsUnderscoreString(),
+		items: createEmptyItems(),
 		hasBeenUpdated: true,
 	});
-	const { user } = useFirebase();
+	const { user, isLoading } = useFirebase();
 
 	const fetchDailyFoods = useCallback(async () => {
-		if (!user) return;
+		if (!user || user.email !== ADMIN_EMAIL) return;
 		const dailyFoodsRef = collection(db, 'dailyFoods');
 		const querySnapshot = await getDocs(dailyFoodsRef);
 		const foods: DailyFood[] = [];
-		querySnapshot.forEach((doc) => {
+		querySnapshot.forEach((docSnap) => {
+			const rawFoods = Array.isArray(docSnap.data()?.foods) ? docSnap.data().foods : [];
 			foods.push({
-				date: doc.id,
-				items: doc
-					.data()
-					.foods.map((item: { name: string; calories: number; imageUrl: string }) =>
-						mapFirebaseFoodItem(item)
-					),
+				date: docSnap.id,
+				items: rawFoods.map((item: { name?: string; calories?: number; imageUrl?: string }) =>
+					mapFirebaseFoodItem({
+						name: item?.name ?? '',
+						calories: typeof item?.calories === 'number' ? item.calories : 0,
+						imageUrl: item?.imageUrl ?? '',
+					})
+				),
 				hasBeenUpdated: false,
 			});
 		});
@@ -39,38 +64,47 @@ export default function AdminPage() {
 	}, [user]);
 
 	useEffect(() => {
-		if (!user || user.email !== 'victor@lunenetworks.com') {
+		if (isLoading) return;
+		if (!user || user.email !== ADMIN_EMAIL) {
+			router.replace('/');
 			return;
 		}
 
 		fetchDailyFoods();
-	}, [fetchDailyFoods, user]);
+	}, [fetchDailyFoods, isLoading, router, user]);
 
-	if (!user) {
-		window.location.href = '/';
+	if (isLoading || !user || user.email !== ADMIN_EMAIL) {
 		return null;
 	}
 
 	const handleNewItemChange = (_date: string, index: number, name: string) => {
-		const items = [...newFood.items];
-		items[index] = { ...items[index], name };
-		setNewFood({ ...newFood, items });
+		setNewFood((prev) => {
+			const items = padItemsToIndex(prev.items, index);
+			items[index] = { ...items[index], name };
+			return { ...prev, items };
+		});
 	};
 
 	const handleExistingItemChange = (date: string, index: number, name: string) => {
-		const newDailyFoods = [...dailyFoods];
 		const formattedDate = dateToUnderscore(date);
-		const foods = newDailyFoods.find((f) => f.date === formattedDate);
-		if (foods) {
-			const items = [...foods.items];
-			items[index] = { ...items[index], name };
-			foods.items = items;
-		}
-		setDailyFoods(newDailyFoods);
+		setDailyFoods((prev) =>
+			prev.map((food) => {
+				if (food.date !== formattedDate) return food;
+				const items = padItemsToIndex(food.items, index);
+				items[index] = { ...items[index], name };
+				return {
+					...food,
+					hasBeenUpdated: true,
+					items,
+				};
+			})
+		);
 	};
 
-	const queryFoodsByName = async (db: Firestore, foodName: string) => {
-		const foodDocRef = doc(db, 'foodItems', foodName);
+	const queryFoodsByName = async (firestoreDb: Firestore, foodName: string) => {
+		const safeDocId = toSafeFoodItemDocId(foodName);
+		if (!safeDocId) return null;
+		const foodDocRef = doc(firestoreDb, 'foodItems', safeDocId);
 
 		try {
 			const docSnap = await getDoc(foodDocRef);
@@ -88,7 +122,9 @@ export default function AdminPage() {
 	};
 
 	const fetchCalories = async (itemName: string): Promise<number | null> => {
-		const caloriesRes = await fetch(`http://localhost:3001/api/food/calories?query=${itemName}`);
+		const caloriesRes = await fetch(
+			`http://localhost:3001/api/food/calories?query=${encodeURIComponent(itemName)}`
+		);
 		let calories = null;
 		if (caloriesRes.ok) {
 			const data = await caloriesRes.json();
@@ -98,7 +134,9 @@ export default function AdminPage() {
 	};
 
 	const fetchImage = async (itemName: string): Promise<string> => {
-		const imageRes = await fetch(`http://localhost:3001/api/food/image?query=${itemName}`);
+		const imageRes = await fetch(
+			`http://localhost:3001/api/food/image?query=${encodeURIComponent(itemName)}`
+		);
 		if (imageRes.ok) {
 			const data = await imageRes.json();
 			return data.imageUrl || '';
@@ -108,21 +146,21 @@ export default function AdminPage() {
 
 	const handleNewFetchData = async (_date: string, index: number) => {
 		const item = newFood.items[index];
-		if (!item.name) return;
-
-		const itemName = item.name.toLowerCase();
+		if (!item?.name.trim()) return;
 
 		try {
-			const existingFoodItem = await queryFoodsByName(db, itemName);
+			const existingFoodItem = await queryFoodsByName(db, item.name);
 
 			if (existingFoodItem) {
-				const items = [...newFood.items];
-				items[index] = {
-					...items[index],
-					calories: existingFoodItem.calories,
-					imageUrl: existingFoodItem.imageUrl,
-				};
-				setNewFood({ ...newFood, items });
+				setNewFood((prev) => {
+					const items = padItemsToIndex(prev.items, index);
+					items[index] = {
+						...items[index],
+						calories: existingFoodItem.calories ?? null,
+						imageUrl: existingFoodItem.imageUrl ?? '',
+					};
+					return { ...prev, items };
+				});
 				return;
 			}
 
@@ -135,44 +173,49 @@ export default function AdminPage() {
 				console.log('Failed to fetch calories for item:', item.name);
 				return;
 			}
-			// Update the new food item with the fetched data
-			const items = [...newFood.items];
-			items[index] = { ...items[index], calories, imageUrl };
-			setNewFood({ ...newFood, items });
+
+			setNewFood((prev) => {
+				const items = padItemsToIndex(prev.items, index);
+				items[index] = { ...items[index], calories, imageUrl };
+				return { ...prev, items };
+			});
 		} catch (error) {
 			console.error('Error fetching data:', error);
 		}
 	};
 
 	const handleExistingFetchData = async (date: string, index: number) => {
-		const newDailyFoods = [...dailyFoods];
 		const formattedDate = dateToUnderscore(date);
-		const foods = newDailyFoods.find((f) => f.date === formattedDate);
+		const foods = dailyFoods.find((f) => f.date === formattedDate);
 
 		if (!foods) {
 			console.log('No foods found for date:', formattedDate);
 			return;
 		}
-		foods.hasBeenUpdated = true;
+
 		const item = foods.items[index];
-		if (!item.name) return;
-		const itemName = item.name.toLowerCase();
+		if (!item?.name.trim()) return;
 
 		try {
-			const existingFoodItem = await queryFoodsByName(db, itemName);
+			const existingFoodItem = await queryFoodsByName(db, item.name);
 
 			if (existingFoodItem) {
-				console.log('Food in firebase already');
-				const items = [...foods.items];
-				items[index] = {
-					...items[index],
-					calories: existingFoodItem.calories,
-					imageUrl: existingFoodItem.imageUrl,
-				};
-				foods.items = items;
-				console.log('Updated daily foods: ', foods);
-				setDailyFoods(newDailyFoods);
-
+				setDailyFoods((prev) =>
+					prev.map((food) => {
+						if (food.date !== formattedDate) return food;
+						const items = padItemsToIndex(food.items, index);
+						items[index] = {
+							...items[index],
+							calories: existingFoodItem.calories ?? null,
+							imageUrl: existingFoodItem.imageUrl ?? '',
+						};
+						return {
+							...food,
+							hasBeenUpdated: true,
+							items,
+						};
+					})
+				);
 				return;
 			}
 
@@ -185,89 +228,116 @@ export default function AdminPage() {
 				console.log('Failed to fetch calories for item:', item.name);
 				return;
 			}
-			// Update the food item with the fetched data
-			const items = [...foods.items];
-			items[index] = { ...items[index], calories, imageUrl };
-			foods.items = items;
-			setDailyFoods(newDailyFoods);
+
+			setDailyFoods((prev) =>
+				prev.map((food) => {
+					if (food.date !== formattedDate) return food;
+					const items = padItemsToIndex(food.items, index);
+					items[index] = { ...items[index], calories, imageUrl };
+					return {
+						...food,
+						hasBeenUpdated: true,
+						items,
+					};
+				})
+			);
 		} catch (error) {
 			console.error('Error fetching data:', error);
 		}
 	};
 
 	const handleNewSave = async () => {
+		const normalizedDate = dateToUnderscore(newFood.date);
+		if (!normalizedDate || !/^\d{4}_\d{1,2}_\d{1,2}$/.test(normalizedDate)) {
+			setSaveError('Please select a valid date before saving.');
+			return;
+		}
+		setSaveError(null);
+
+		const validItems = newFood.items.filter(
+			(item) =>
+				item.name.trim() !== '' && item.calories !== null && item.calories !== undefined
+		);
+
 		const firebaseData = {
-			foods: newFood.items
-				.filter((item) => item.name && item.calories)
-				.map((item) => ({
-					name: item.name,
-					calories: item.calories,
-					imageUrl: item.imageUrl,
-				})),
+			foods: validItems.map((item) => ({
+				name: item.name.trim(),
+				calories: item.calories,
+				imageUrl: item.imageUrl ?? '',
+			})),
 		};
 
-		for (const item of newFood.items) {
-			if (item.name && item.calories && item.imageUrl) {
-				const itemName = item.name.toLowerCase();
-				const foodDocRef = doc(db, 'foodItems', itemName);
-				await setDoc(foodDocRef, {
-					name: item.name,
-					calories: item.calories,
-					imageUrl: item.imageUrl,
-				}).then(() => {
-					console.log(`Food item ${item.name} saved successfully`);
-				});
-			}
+		for (const item of validItems) {
+			const safeDocId = toSafeFoodItemDocId(item.name);
+			if (!safeDocId) continue;
+			const foodDocRef = doc(db, 'foodItems', safeDocId);
+			await setDoc(foodDocRef, {
+				name: item.name.trim(),
+				calories: item.calories,
+				imageUrl: item.imageUrl ?? '',
+			});
+			console.log(`Food item ${item.name} saved successfully`);
 		}
 
-		const docRef = doc(db, 'dailyFoods', newFood.date);
-		setDoc(docRef, firebaseData).then(() => {
-			console.log(`Daily food ${newFood.date} saved successfully`);
-			fetchDailyFoods();
-		});
+		const docRef = doc(db, 'dailyFoods', normalizedDate);
+		await setDoc(docRef, firebaseData);
+		console.log(`Daily food ${normalizedDate} saved successfully`);
+		await fetchDailyFoods();
 	};
 
 	const handleExistingSave = async () => {
-		for (const dailyFood of dailyFoods.filter((f) => f.hasBeenUpdated)) {
+		const updatedFoods = dailyFoods.filter((f) => f.hasBeenUpdated);
+		for (const dailyFood of updatedFoods) {
+			const normalizedDate = dateToUnderscore(dailyFood.date);
+			if (!normalizedDate || !/^\d{4}_\d{1,2}_\d{1,2}$/.test(normalizedDate)) {
+				setSaveError('Cannot save a daily food entry with an invalid date.');
+				return;
+			}
+		}
+		setSaveError(null);
+
+		for (const dailyFood of updatedFoods) {
+			const normalizedDate = dateToUnderscore(dailyFood.date);
+			const validItems = dailyFood.items.filter(
+				(item) =>
+					item.name.trim() !== '' && item.calories !== null && item.calories !== undefined
+			);
 			const firebaseData = {
-				foods: dailyFood.items
-					.filter((item) => item.name && item.calories)
-					.map((item) => ({
-						name: item.name,
-						calories: item.calories,
-						imageUrl: item.imageUrl,
-					})),
+				foods: validItems.map((item) => ({
+					name: item.name.trim(),
+					calories: item.calories,
+					imageUrl: item.imageUrl ?? '',
+				})),
 			};
 
 			// Save individual food items to foodItems collection
-			for (const item of dailyFood.items) {
-				if (item.name && item.calories && item.imageUrl) {
-					const itemName = item.name.toLowerCase();
-					const foodDocRef = doc(db, 'foodItems', itemName);
-					console.log('Saving food item ', item);
-					setDoc(foodDocRef, {
-						name: item.name,
-						calories: item.calories,
-						imageUrl: item.imageUrl,
-					}).then(() => {
-						console.log(`Food item ${item.name} saved successfully`);
-					});
-				}
+			for (const item of validItems) {
+				const safeDocId = toSafeFoodItemDocId(item.name);
+				if (!safeDocId) continue;
+				const foodDocRef = doc(db, 'foodItems', safeDocId);
+				await setDoc(foodDocRef, {
+					name: item.name.trim(),
+					calories: item.calories,
+					imageUrl: item.imageUrl ?? '',
+				});
+				console.log(`Food item ${item.name} saved successfully`);
 			}
 
 			// Save daily foods data
-			const docRef = doc(db, 'dailyFoods', dailyFood.date);
-			setDoc(docRef, firebaseData).then(() => {
-				console.log(`Daily food ${dailyFood.date} saved successfully`);
-				fetchDailyFoods();
-			});
+			const docRef = doc(db, 'dailyFoods', normalizedDate);
+			await setDoc(docRef, firebaseData);
+			console.log(`Daily food ${normalizedDate} saved successfully`);
 		}
+
+		setDailyFoods((prev) => prev.map((food) => ({ ...food, hasBeenUpdated: false })));
+		await fetchDailyFoods();
 	};
 
 	return (
 		<div className='w-full p-6'>
 			<h2 className='text-2xl font-bold mb-6'>Admin Dashboard</h2>
-			<Button onClick={() => (window.location.href = '/')}>Back to Home</Button>
+			<Button onClick={() => router.push('/')}>Back to Home</Button>
+			{saveError && <p className='text-red-400 mt-4 mb-2'>{saveError}</p>}
 
 			{/* Add New Food Form */}
 			<DailyFoodRowItem
@@ -281,10 +351,11 @@ export default function AdminPage() {
 			{/* Existing Daily Foods */}
 			<div className='grid gap-6'>
 				{dailyFoods.map(({ date, items }) => {
-					const placeholders = Array(Math.max(0, 10 - items.length)).fill({
+					const placeholders = Array.from({ length: Math.max(0, 10 - items.length) }, () => ({
 						name: '',
+						calories: null,
 						imageUrl: '',
-					});
+					}));
 					const displayItems = [...items, ...placeholders];
 					return (
 						<DailyFoodRowItem

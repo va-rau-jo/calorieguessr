@@ -3,10 +3,10 @@
  *
  * To run this script:
  * 1. Set up the Gemini API key in the .env file
- * 2. Run the script: node generate_daily_game.js
+ * 2. Run the script: node src/server/generate_daily_game.js
  */
 
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps } from 'firebase/app';
 import { collection, getFirestore, getDocs } from 'firebase/firestore';
 import { initFatSecretApi, getFoodDataFromFatSecret, getImageFromGoogle } from './api_utils.js';
 import { generateContent } from './gemini_server.js';
@@ -29,6 +29,7 @@ const firebaseConfig = {
 
 // Number of food items to generate per game
 const FOODS_PER_GAME = 5;
+const CLIENT_APP_NAME = 'generate-daily-game';
 
 // Dummy processed foods for testing
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -64,7 +65,7 @@ const DUMMY_PROCESSED_FOODS_FOR_UPLOAD = [
 ];
 
 /**
- * Placeholder function to generate food names using an LLM
+ * Generate food names using an LLM
  * @param {number} count - Number of food names to generate
  * @param {string[]} foodNames - List of previously generated food names to avoid duplicates
  * @returns {Promise<string[]>} - Array of generated food names
@@ -83,15 +84,13 @@ async function generateFoodNames(count, foodNames) {
 
 	prompt = prompt.replace(foodListPlaceholder, foodNames.join(', '));
 	const modelOutput = await generateContent(prompt);
-	// 	const modelOutput = `McDonald's Quarter Pounder with Cheese
-	// Burger King Whopper
-	// Taco Bell Crunchwrap Supreme
-	// Chick-fil-A Chicken Sandwich
-	// Starbucks Bacon, Gouda & Egg Breakfast Sandwich
-	// `;
-	let foods = modelOutput.trim().split('\n');
-	if (foods.length != 5) {
-		throw Error('Expected 5 food items, got ' + foods.length);
+	const foods = modelOutput
+		.trim()
+		.split('\n')
+		.map((line) => line.trim())
+		.filter(Boolean);
+	if (foods.length !== count) {
+		throw new Error(`Expected ${count} food items, got ${foods.length}`);
 	}
 	return foods;
 }
@@ -102,35 +101,44 @@ async function generateFoodNames(count, foodNames) {
  * @returns {Promise<object|null>} - Object containing food name, calories, and image URL, or null if failed
  */
 async function processFoodItem(foodName) {
-	const foodData = await getFoodDataFromFatSecret(foodName);
-	if (foodData === null) {
-		console.log(`Failed to get calories for ${foodName}, skipping...`);
+	try {
+		const foodData = await getFoodDataFromFatSecret(foodName);
+		if (foodData === null) {
+			console.log(`Failed to get calories for ${foodName}, skipping...`);
+			return null;
+		}
+		const calories = parseCaloriesFromJson(foodData);
+		if (calories === null) {
+			console.log(`Failed to parse calories for ${foodName}, skipping...`);
+			return null;
+		}
+
+		// Get image from Google
+		console.log(`Fetching image for: ${foodName}`);
+		const imageUrl = await getImageFromGoogle(foodName);
+
+		if (!imageUrl) {
+			console.log(`Warning: No image found for ${foodName}, but continuing...`);
+		}
+
+		return {
+			name: foodName,
+			calories: calories,
+			imageUrl: imageUrl || '',
+		};
+	} catch (error) {
+		console.error(`Error processing food item "${foodName}":`, error);
 		return null;
 	}
-	const calories = parseCaloriesFromJson(foodData);
-
-	// Get image from Google
-	console.log(`Fetching image for: ${foodName}`);
-	const imageUrl = await getImageFromGoogle(foodName);
-
-	if (!imageUrl) {
-		console.log(`Warning: No image found for ${foodName}, but continuing...`);
-	}
-
-	return {
-		name: foodName,
-		calories: calories,
-		imageUrl: imageUrl || '',
-	};
 }
 
 /**
  * Upload daily game data to Firebase.
  *
- * @param {admin.FirebaseFirestore} db - The Firestore database instance.
+ * @param {admin.firestore.Firestore} db - The Firestore database instance.
  * @param {object[]} foods - Array of food items to upload, containing name,
  *  calories, and imageUrl.
- * @param {string} date - The date for the daily game in 'YYYY-MM-DD' format.
+ * @param {string} date - The date for the daily game in 'YYYY_MM_DD' format.
  */
 async function uploadToFirebase(db, foods, date) {
 	console.log('Uploading to Firebase for date:', date);
@@ -176,7 +184,7 @@ async function uploadToFirebase(db, foods, date) {
 /**
  * Fetch all food items from Firebase.
  *
- * @param {FirebaseFirestore} db - The Firestore database instance.
+ * @param {import('firebase/firestore').Firestore} db - The Firestore database instance.
  * @returns {Promise<string[]>} - Array of food item names.
  */
 async function fetchFirebaseFoods(db) {
@@ -184,7 +192,9 @@ async function fetchFirebaseFoods(db) {
 	const firebaseFoods = [];
 	foodItemsSnapshot.forEach((docSnap) => {
 		const data = docSnap.data();
-		firebaseFoods.push(data.name);
+		if (data?.name) {
+			firebaseFoods.push(data.name);
+		}
 	});
 	return firebaseFoods;
 }
@@ -192,9 +202,13 @@ async function fetchFirebaseFoods(db) {
 /**
  * Initialize Firebase Admin SDK.
  *
- * @returns {FirebaseFirestore} - Firestore database instance.
+ * @returns {Promise<admin.firestore.Firestore>} - Firestore database instance.
  */
 async function initFirebaseApi() {
+	if (admin.apps.length > 0) {
+		return admin.firestore();
+	}
+
 	// Service account path for Firebase Admin SDK
 	const __filename = fileURLToPath(import.meta.url);
 	const __dirname = path.dirname(__filename);
@@ -214,27 +228,20 @@ async function initFirebaseApi() {
 		console.log('Firebase Admin SDK initialized successfully.');
 		return admin.firestore();
 	} catch (error) {
-		console.error('Failed to initialize Firebase Admin SDK:', error.message);
-		process.exit(1);
+		console.error('Failed to initialize Firebase Admin SDK:', error instanceof Error ? error.message : error);
+		throw error;
 	}
 }
 
 /**
  * Main function to generate daily game
- *
- * Steps:
- * 1. Initialize Firebase API
- * 2. Initialize FatSecret API and Firebase Admin SDK in parallel
- * 3. Fetch foods from firebase
- * 4. Generate food names using LLM
- * 5. Process each food item (get calories and images) in parallel
- * 6. Upload daily game data to Firebase
  */
 export async function generateDailyGame() {
 	console.log('Starting daily game generation...\n');
 
-	// Step 0: Initialize Firebase API
-	const app = initializeApp(firebaseConfig, 'generate-daily-game');
+	// Step 0: Initialize Firebase Client API safely (singleton)
+	const existingApp = getApps().find((existing) => existing.name === CLIENT_APP_NAME);
+	const app = existingApp || initializeApp(firebaseConfig, CLIENT_APP_NAME);
 	const readOnlyDb = getFirestore(app);
 
 	// Step 1: Initialize FatSecret API and Firebase Admin SDK in parallel
