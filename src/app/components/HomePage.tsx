@@ -1,10 +1,14 @@
 /* eslint-disable @next/next/no-img-element */
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useFirebase } from '../firebase/FirebaseProvider';
+import { loadPlayerStats } from '../firebase/playerStats';
+import { PlayerStats } from '../types';
 import { deleteAllCookies } from './CookieManager';
 import { useRouter } from 'next/navigation';
 import Button, { ButtonColor, ButtonRound, ButtonSize } from './Button';
 import MovingBackground from './MovingBackground';
+import StatsSummary from './StatsSummary';
+import { withBasePath } from '../../utils';
 
 interface HomePageProps {
 	loading: boolean;
@@ -12,8 +16,24 @@ interface HomePageProps {
 }
 
 export default function HomePage({ loading, startGameCallback }: HomePageProps) {
-	const { user, signIn, signOut, configError } = useFirebase();
+	const { user, db, isLoading: authLoading, signIn, signOut, configError } = useFirebase();
 	const router = useRouter();
+	const [playerStats, setPlayerStats] = useState<PlayerStats | null>(null);
+
+	useEffect(() => {
+		if (authLoading) {
+			return;
+		}
+		let cancelled = false;
+		loadPlayerStats(user, db).then(({ stats }) => {
+			if (!cancelled) {
+				setPlayerStats(stats);
+			}
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [authLoading, user, db]);
 
 	const isAdmin = user?.email === 'victor@lunenetworks.com';
 
@@ -71,13 +91,16 @@ export default function HomePage({ loading, startGameCallback }: HomePageProps) 
 			)}
 
 			{/* Main container for the landing page content */}
-			<main className='select-none z-10 absolute w-full max-w-2xl bg-slate-800 py-8 rounded-3xl shadow-2xl flex flex-col items-center text-center space-y-8'>
+			<main className='select-none z-10 absolute w-full max-w-2xl bg-slate-800 pt-8 pb-16 rounded-3xl shadow-2xl flex flex-col items-center text-center space-y-8'>
 				<div className='flex flex-col items-center space-y-4'>
-					<img src='/title.svg' alt='CalorieGuessr logo' />
+					<img src={withBasePath('/title.svg')} alt='CalorieGuessr logo' />
 					<p className='text-lg text-slate-300 max-w-lg leading-relaxed'>
 						Guess calories of fast foods. Looks can be deceiving 👀
 					</p>
 				</div>
+				{playerStats && playerStats.gamesPlayed > 0 && (
+					<StatsSummary stats={playerStats} className='w-3/4' />
+				)}
 				{configError && (
 					<div
 						role='alert'

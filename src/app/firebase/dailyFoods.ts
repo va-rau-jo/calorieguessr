@@ -1,7 +1,7 @@
 import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
 import { db, getFirebaseConfigError, isE2EMockMode } from './config';
 import { FoodItem, mapFirebaseFoodItem } from '../types';
-import { dateToUnderscore, getTodaysDateAsUnderscoreString } from '../../utils';
+import { dateToUnderscore, getTodaysDateAsUnderscoreString, withBasePath } from '../../utils';
 
 export interface DailyFoodLookupResult {
 	items: FoodItem[];
@@ -14,20 +14,20 @@ export interface DailyFoodEntry {
 }
 
 const E2E_MOCK_FOODS_TODAY: FoodItem[] = [
-	{ name: 'Classic Cheeseburger', calories: 520, imageUrl: '/burger.png' },
-	{ name: 'Pepperoni Pizza Slice', calories: 300, imageUrl: '/pizza.png' },
-	{ name: 'Chocolate Layer Cake', calories: 450, imageUrl: '/cake.png' },
-	{ name: 'Garden Caesar Salad', calories: 220, imageUrl: '/salad.png' },
-	{ name: 'Crispy Beef Taco', calories: 380, imageUrl: '/taco.png' },
+	{ name: 'Classic Cheeseburger', calories: 520, imageUrl: withBasePath('/burger.png') },
+	{ name: 'Pepperoni Pizza Slice', calories: 300, imageUrl: withBasePath('/pizza.png') },
+	{ name: 'Chocolate Layer Cake', calories: 450, imageUrl: withBasePath('/cake.png') },
+	{ name: 'Garden Caesar Salad', calories: 220, imageUrl: withBasePath('/salad.png') },
+	{ name: 'Crispy Beef Taco', calories: 380, imageUrl: withBasePath('/taco.png') },
 ];
 
 const E2E_MOCK_PAST_DATE = '2025_12_02';
 const E2E_MOCK_FOODS_PAST: FoodItem[] = [
-	{ name: 'Grilled Chicken Breast', calories: 520, imageUrl: '/chicken_breast.png' },
-	{ name: 'Berry Fruit Bowl', calories: 300, imageUrl: '/fruit_bowl.png' },
-	{ name: 'Vanilla Milkshake', calories: 450, imageUrl: '/milkshake.png' },
-	{ name: 'Tonkotsu Ramen Bowl', calories: 220, imageUrl: '/ramen.png' },
-	{ name: 'Street Style Taco', calories: 380, imageUrl: '/taco.png' },
+	{ name: 'Grilled Chicken Breast', calories: 520, imageUrl: withBasePath('/chicken_breast.png') },
+	{ name: 'Berry Fruit Bowl', calories: 300, imageUrl: withBasePath('/fruit_bowl.png') },
+	{ name: 'Vanilla Milkshake', calories: 450, imageUrl: withBasePath('/milkshake.png') },
+	{ name: 'Tonkotsu Ramen Bowl', calories: 220, imageUrl: withBasePath('/ramen.png') },
+	{ name: 'Street Style Taco', calories: 380, imageUrl: withBasePath('/taco.png') },
 ];
 
 function getDateCandidates(dateString: string): string[] {

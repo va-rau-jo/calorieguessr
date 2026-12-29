@@ -72,3 +72,32 @@ export function parseCaloriesFromJson(jsonData) {
 	}
 	return calories;
 }
+
+/**
+ * Prefix a root-relative asset path with NEXT_PUBLIC_BASE_PATH when configured.
+ * External URLs (http://, https://, //, data:, blob:) are returned unchanged.
+ * @param {string} path
+ * @returns {string}
+ */
+export function withBasePath(path) {
+	if (typeof path !== 'string' || path.length === 0) {
+		return '';
+	}
+	if (/^(?:https?:)?\/\//i.test(path) || path.startsWith('data:') || path.startsWith('blob:')) {
+		return path;
+	}
+	const rawBasePath = (process.env.NEXT_PUBLIC_BASE_PATH || '').trim().replace(/\/+$/, '');
+	const basePath = rawBasePath
+		? rawBasePath.startsWith('/')
+			? rawBasePath
+			: `/${rawBasePath}`
+		: '';
+	const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+	if (!basePath) {
+		return normalizedPath;
+	}
+	if (normalizedPath === basePath || normalizedPath.startsWith(`${basePath}/`)) {
+		return normalizedPath;
+	}
+	return `${basePath}${normalizedPath}`;
+}

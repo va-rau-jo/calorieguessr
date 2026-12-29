@@ -18,8 +18,11 @@ export default defineConfig({
 		},
 	],
 	webServer: {
-		command:
-			'NEXT_DIST_DIR=.next-e2e NEXT_PUBLIC_E2E_MOCK=true npm run build && NEXT_DIST_DIR=.next-e2e npm run start -- -p 3099',
+		command: 'npm run build && npm run start -- -p 3099',
+		env: {
+			NEXT_DIST_DIR: '.next-e2e',
+			NEXT_PUBLIC_E2E_MOCK: 'true',
+		},
 		url: 'http://127.0.0.1:3099',
 		reuseExistingServer: false,
 		timeout: 120_000,

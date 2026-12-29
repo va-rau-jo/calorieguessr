@@ -34,6 +34,7 @@
     ".next/types/**/*.ts",
     "next-env.d.ts",
     "src/utils.js",
+    "src/stats.js",
     "src/envValidation.js",
     ".next-e2e/types/**/*.ts"
   ],

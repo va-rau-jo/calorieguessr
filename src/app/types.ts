@@ -28,3 +28,23 @@ export interface Game {
 	scores: number[];
 	gameCompleted: boolean;
 }
+
+export interface CompletedGameRecord {
+	date: string;
+	scores: number[];
+	totalScore: number;
+	maxScore: number;
+	accuracy: number;
+	completedAt: string;
+}
+
+export interface PlayerStats {
+	gamesPlayed: number;
+	currentStreak: number;
+	bestStreak: number;
+	averageAccuracy: number;
+	averageScore: number;
+	bestScore: number;
+	lastPlayedDate: string | null;
+	gamesByDate: Record<string, CompletedGameRecord>;
+}

@@ -1,6 +1,7 @@
 // components/MovingBackground.tsx
 
 import React, { FC, useState, useEffect } from 'react';
+import { withBasePath } from '../../utils';
 
 const MAX_ROWS_ALLOWED = 4;
 const foodImages = [
@@ -13,7 +14,7 @@ const foodImages = [
 	'/ramen.png',
 	'/milkshake.png',
 	'/taco.png',
-];
+].map((imagePath) => withBasePath(imagePath));
 
 const MovingBackground: FC = () => {
 	const [blurValue, setBlurValue] = useState('4px');

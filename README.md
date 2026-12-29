@@ -80,3 +80,23 @@ The E2E test builds the app in mock mode into `.next-e2e`, serves it on port 309
 ## CI
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the unit tests and the Playwright E2E test as parallel jobs on every push. If the E2E test fails, its traces are uploaded as a build artifact.
+
+## GitHub Pages Deployment
+
+[`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) builds a static export (`out/`) and deploys it to GitHub Pages on every push to `main` (or manual dispatch).
+
+- **GitHub Actions variables**: Configure the `NEXT_PUBLIC_FIREBASE_*` variables listed under [Firebase (frontend)](#firebase-frontend--envlocal) as repository Actions variables (`vars`) or secrets (`secrets`) in **Settings → Secrets and variables → Actions**.
+- **Local static build**:
+  ```bash
+  GITHUB_PAGES=true NEXT_PUBLIC_BASE_PATH=/calorieguessr npm run build
+  ```
+- **Firebase Auth**: Ensure `va-rau-jo.github.io` is listed under **Firebase Console → Authentication → Settings → Authorized domains** for Google Sign-In on the live Pages site.
+
+## Daily Generation & Firebase `$0` Feasibility
+
+The daily game generator (`src/server/generate_daily_game.js`) is **not** deployed to Firebase Cloud Functions because strict `$0` charges cannot be guaranteed:
+
+- **Spark plan (`$0`)** does not support Cloud Functions, scheduled triggers, or outbound requests to non-Google APIs (FatSecret).
+- **Blaze plan (pay-as-you-go)** has no instantaneous `$0` hard cap (Budget Alerts are notification-only; Service-Level Spend Caps have reporting latency and exclude underlying GCP resources such as Artifact Registry, Cloud Storage, Secret Manager, Cloud Scheduler, and Cloud NAT).
+
+See [`src/server/README.md`](src/server/README.md) for the full cost and quota breakdown.

@@ -3,10 +3,12 @@
 
 import { Suspense, useState, useEffect, useRef, useCallback } from 'react';
 import ScoreDisplay from '../components/ScoreDisplay';
-import { FoodItem } from '../types';
+import { FoodItem, PlayerStats } from '../types';
 import { getScoresFromCookie, setGameCookie } from '../components/CookieManager';
 import { getTodaysDateAsUnderscoreString } from '../../utils';
 import { fetchDailyFoodByDate } from '../firebase/dailyFoods';
+import { saveCompletedGameStats } from '../firebase/playerStats';
+import { useFirebase } from '../firebase/FirebaseProvider';
 import { FinalScorePage } from '../components/FinalScorePage';
 import Button, { ButtonColor, ButtonRound, ButtonSize } from '../components/Button';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -16,6 +18,7 @@ const SCORE_ANIMATION_DURATION_MS = 1000;
 function PlayPageContent() {
 	const router = useRouter();
 	const searchParams = useSearchParams();
+	const { user, db, isLoading: authLoading } = useFirebase();
 
 	const [gameStarted, setGameStarted] = useState(false);
 	const [questions, setQuestions] = useState<FoodItem[]>([]);
@@ -29,6 +32,7 @@ function PlayPageContent() {
 	const [scores, setScores] = useState<number[]>([]);
 	const [showFinalScore, setShowFinalScore] = useState(false);
 	const [gameDateString, setGameDateString] = useState('');
+	const [playerStats, setPlayerStats] = useState<PlayerStats | null>(null);
 
 	// Animation and timer refs
 	const animFrameRef = useRef<number | null>(null);
@@ -135,6 +139,29 @@ function PlayPageContent() {
 		};
 	}, [clearAllTimers]);
 
+	// Persist and sync completed game stats once all rounds are finished
+	useEffect(() => {
+		if (
+			authLoading ||
+			!gameDateString ||
+			questions.length === 0 ||
+			scores.length < questions.length
+		) {
+			return;
+		}
+		let cancelled = false;
+
+		saveCompletedGameStats(user, db, gameDateString, scores).then(({ stats }) => {
+			if (!cancelled) {
+				setPlayerStats(stats);
+			}
+		});
+
+		return () => {
+			cancelled = true;
+		};
+	}, [authLoading, user, db, gameDateString, scores, questions.length]);
+
 	// Start the points/score animation (1000ms linear)
 	const startPointsAnimation = (initialPoints: number, baselineScore: number) => {
 		if (initialPoints <= 0) {
@@ -239,6 +266,8 @@ function PlayPageContent() {
 				score={score ?? 0}
 				scores={scores}
 				questions={questions}
+				gameDate={gameDateString}
+				stats={playerStats}
 				backCallback={navigateBack}
 			/>
 		);

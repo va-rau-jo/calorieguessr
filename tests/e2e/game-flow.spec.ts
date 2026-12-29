@@ -26,7 +26,9 @@ function getTodaysHyphenatedDateInLA(): string {
 
 test('primary end-to-end daily game flow, cookie persistence, and past games integration', async ({
 	page,
+	context,
 }) => {
+	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	const pageErrors: string[] = [];
 	const consoleErrors: string[] = [];
 
@@ -118,19 +120,53 @@ test('primary end-to-end daily game flow, cookie persistence, and past games int
 	const finalBubbles = page.locator('main span.rounded-\\[1vw\\]');
 	await expect(finalBubbles).toHaveText(EXPECTED_ROUND_SCORES);
 
-	// Reload /play and verify cookie persistence resumes straight to Final Score Page
+	// Verify personal stats and shareable daily result summary
+	const finalStats = page.getByLabel('Personal stats');
+	await expect(finalStats).toBeVisible();
+	await expect(finalStats).toContainText('1d');
+	await expect(finalStats).toContainText('78%');
+	await expect(finalStats).toContainText('1');
+
+	const todaysDate = getTodaysHyphenatedDateInLA();
+	const shareButton = page.getByRole('button', { name: 'Share Result' });
+	await expect(shareButton).toBeVisible();
+	await shareButton.click();
+	await expect(page.getByRole('button', { name: 'Copied!' })).toBeVisible();
+
+	const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+	expect(clipboardText.replace(/\r\n/g, '\n')).toBe(
+		[
+			`CalorieGuessr ${todaysDate}`,
+			'Score: 3910/5000 (78%)',
+			'🟩🟩🟥🟩🟩',
+			'1000 · 950 · 0 · 980 · 980',
+		].join('\n')
+	);
+
+	// Reload /play and verify cookie persistence resumes straight to Final Score Page without double-counting stats
 	await page.reload();
 	await expect(page.getByRole('heading', { name: 'Quiz Completed!' })).toBeVisible();
 	await expect(page.getByText(`Your final score is: ${EXPECTED_FINAL_SCORE}`)).toBeVisible();
 	await expect(page.locator('main span.rounded-\\[1vw\\]')).toHaveText(EXPECTED_ROUND_SCORES);
+	await expect(page.getByLabel('Personal stats')).toContainText('78%');
 
-	// 5. Past Games Integration (/past-games)
+	// 5. Home Page Personal Stats & Past Games Integration (/past-games)
 	await page.goto('/');
+	const homeStats = page.getByLabel('Personal stats');
+	await expect(homeStats).toBeVisible();
+	await expect(homeStats).toContainText('1d');
+	await expect(homeStats).toContainText('78%');
+	const storedGuestStats = await page.evaluate(() =>
+		JSON.parse(window.localStorage.getItem('calorieGuessrPlayerStats') || 'null')
+	);
+	expect(storedGuestStats?.gamesPlayed).toBe(1);
+	expect(storedGuestStats?.currentStreak).toBe(1);
+	expect(storedGuestStats?.averageAccuracy).toBe(78);
+
 	await page.getByRole('button', { name: 'Past Games' }).click();
 	await expect(page).toHaveURL(/\/past-games$/);
 	await expect(page.getByRole('heading', { name: 'Past Games' })).toBeVisible();
 
-	const todaysDate = getTodaysHyphenatedDateInLA();
 	const todayCard = page
 		.locator('div.bg-white.rounded-lg')
 		.filter({ hasText: todaysDate })
