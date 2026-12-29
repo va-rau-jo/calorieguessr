@@ -1,5 +1,5 @@
 import { collection, doc, getDoc, getDocs, orderBy, query } from 'firebase/firestore';
-import { db } from './config';
+import { db, getFirebaseConfigError, isE2EMockMode } from './config';
 import { FoodItem, mapFirebaseFoodItem } from '../types';
 import { dateToUnderscore, getTodaysDateAsUnderscoreString } from '../../utils';
 
@@ -62,7 +62,7 @@ export async function fetchDailyFoodByDate(
 ): Promise<DailyFoodLookupResult | null> {
 	const candidates = getDateCandidates(dateString);
 
-	if (process.env.NEXT_PUBLIC_E2E_MOCK === 'true') {
+	if (isE2EMockMode) {
 		const mockMap = getMockDailyFoodsMap();
 		for (const candidate of candidates) {
 			const items = mockMap.get(candidate);
@@ -71,6 +71,11 @@ export async function fetchDailyFoodByDate(
 			}
 		}
 		return null;
+	}
+
+	const configError = getFirebaseConfigError();
+	if (configError) {
+		throw new Error(configError);
 	}
 
 	for (const candidate of candidates) {
@@ -94,7 +99,7 @@ export async function fetchDailyFoodByDate(
 }
 
 export async function fetchAllDailyFoods(): Promise<DailyFoodEntry[]> {
-	if (process.env.NEXT_PUBLIC_E2E_MOCK === 'true') {
+	if (isE2EMockMode) {
 		const mockMap = getMockDailyFoodsMap();
 		return Array.from(mockMap.entries())
 			.map(([date, items]) => ({
@@ -102,6 +107,11 @@ export async function fetchAllDailyFoods(): Promise<DailyFoodEntry[]> {
 				items: items.map((item) => ({ ...item })),
 			}))
 			.sort((a, b) => b.date.localeCompare(a.date));
+	}
+
+	const configError = getFirebaseConfigError();
+	if (configError) {
+		throw new Error(configError);
 	}
 
 	const dailyFoodsRef = collection(db, 'dailyFoods');

@@ -40,6 +40,7 @@ function getCookieForDate(dateString: string): Game | null {
 
 export default function PastGamesPage() {
 	const [pastGames, setPastGames] = useState<PastGame[]>([]);
+	const [error, setError] = useState<string | null>(null);
 	const router = useRouter();
 
 	useEffect(() => {
@@ -47,6 +48,7 @@ export default function PastGamesPage() {
 
 		const fetchDates = async () => {
 			try {
+				setError(null);
 				const entries = await fetchAllDailyFoods();
 				if (cancelled) return;
 
@@ -56,8 +58,10 @@ export default function PastGamesPage() {
 					game: getCookieForDate(entry.date),
 				}));
 				setPastGames(games);
-			} catch (error) {
-				console.error('Error fetching past games:', error);
+			} catch (err) {
+				if (cancelled) return;
+				setError(err instanceof Error ? err.message : 'Failed to load past games');
+				console.error('Error fetching past games:', err);
 			}
 		};
 
@@ -90,6 +94,16 @@ export default function PastGamesPage() {
 				← Back
 			</Button>
 			<h1 className='text-3xl text-center font-bold mb-6'>Past Games</h1>
+			{error && (
+				<div className='flex justify-center mb-6'>
+					<p
+						role='alert'
+						className='max-w-xl text-center rounded-lg border border-red-400/50 bg-red-950/60 px-4 py-3 text-sm text-red-200'
+					>
+						{error}
+					</p>
+				</div>
+			)}
 			<div className='flex flex-col items-center space-y-2'>
 				{pastGames.map((pastGame) => (
 					<div

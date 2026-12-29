@@ -11,12 +11,13 @@ import {
 	GoogleAuthProvider,
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
-import { firebaseConfig } from './config';
+import { firebaseConfig, getFirebaseConfigError } from './config';
 
 interface FirebaseContextType {
 	auth: ReturnType<typeof getAuth> | null;
 	db: ReturnType<typeof getFirestore> | null;
 	firebaseConfig: typeof firebaseConfig;
+	configError: string | null;
 	// Google Sign In Fields
 	isLoading: boolean;
 	user: User | null;
@@ -42,8 +43,13 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 	const [db, setDb] = useState<ReturnType<typeof getFirestore> | null>(null);
 	const [auth, setAuth] = useState<ReturnType<typeof getAuth> | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
+	const configError = getFirebaseConfigError();
 
 	const signIn = async () => {
+		if (configError) {
+			console.error(configError);
+			return;
+		}
 		if (!auth) {
 			console.error('Firebase Auth not initialized.');
 			return;
@@ -68,6 +74,12 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
 	// Firebase Initialization and Auth State Management
 	useEffect(() => {
+		if (configError) {
+			console.warn(configError);
+			setIsLoading(false);
+			return;
+		}
+
 		try {
 			const appInstance: FirebaseApp =
 				getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -86,12 +98,13 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 			console.error('Failed to initialize Firebase or authentication:', error);
 			setIsLoading(false);
 		}
-	}, []);
+	}, [configError]);
 
 	const contextValue: FirebaseContextType = {
 		db,
 		auth,
 		firebaseConfig,
+		configError,
 		isLoading,
 		user,
 		signIn,

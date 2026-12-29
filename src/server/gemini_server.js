@@ -1,7 +1,19 @@
 import { GoogleGenAI } from '@google/genai';
+import { findMissingEnvVars, MissingConfigurationError } from '../envValidation.js';
 
-// The SDK automatically uses the GEMINI_API_KEY environment variable.
-const ai = new GoogleGenAI({});
+let aiClient = null;
+
+function getAiClient() {
+	const missing = findMissingEnvVars({ GEMINI_API_KEY: process.env.GEMINI_API_KEY });
+	if (missing.length > 0) {
+		throw new MissingConfigurationError('Gemini API', missing);
+	}
+	if (!aiClient) {
+		// The SDK automatically uses the GEMINI_API_KEY environment variable.
+		aiClient = new GoogleGenAI({});
+	}
+	return aiClient;
+}
 
 /**
  * Generates content using the Gemini model.
@@ -9,6 +21,7 @@ const ai = new GoogleGenAI({});
  * @returns {Promise<string>}
  */
 async function generateContent(prompt) {
+	const ai = getAiClient();
 	console.log(`Sending prompt to Gemini:\n"${prompt}"`);
 
 	try {

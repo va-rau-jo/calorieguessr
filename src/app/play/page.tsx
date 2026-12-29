@@ -247,7 +247,9 @@ function PlayPageContent() {
 	if (error) {
 		return (
 			<main className='flex w-full flex-col items-center justify-center p-24'>
-				<p className='text-red-500 mb-4'>{error}</p>
+				<p role='alert' className='text-red-400 max-w-xl text-center mb-4'>
+					{error}
+				</p>
 				<Button onClick={navigateBack} size={ButtonSize.Large} round={ButtonRound.Large}>
 					← Back
 				</Button>

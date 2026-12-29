@@ -12,7 +12,7 @@ interface HomePageProps {
 }
 
 export default function HomePage({ loading, startGameCallback }: HomePageProps) {
-	const { user, signIn, signOut } = useFirebase();
+	const { user, signIn, signOut, configError } = useFirebase();
 	const router = useRouter();
 
 	const isAdmin = user?.email === 'victor@lunenetworks.com';
@@ -59,6 +59,8 @@ export default function HomePage({ loading, startGameCallback }: HomePageProps) 
 				<div className='flex absolute top-4 right-4 z-20'>
 					<Button
 						onClick={signIn}
+						disabled={Boolean(configError)}
+						title={configError ?? undefined}
 						color={ButtonColor.Secondary}
 						size={ButtonSize.Small}
 						round={ButtonRound.Large}
@@ -76,6 +78,14 @@ export default function HomePage({ loading, startGameCallback }: HomePageProps) 
 						Guess calories of fast foods. Looks can be deceiving 👀
 					</p>
 				</div>
+				{configError && (
+					<div
+						role='alert'
+						className='max-w-lg mx-4 rounded-lg border border-red-400/50 bg-red-950/60 px-4 py-3 text-sm text-red-200 select-text'
+					>
+						{configError}
+					</div>
+				)}
 				{/* Buttons container */}
 				<div className='w-full flex flex-col justify-center items-center space-y-4'>
 					<div className='flex w-3/4 justify-center items-center'>

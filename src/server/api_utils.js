@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import fetch from 'node-fetch';
+import { findMissingEnvVars, MissingConfigurationError } from '../envValidation.js';
 dotenv.config();
 
 const FATSECRET_CLIENT_ID = process.env.FATSECRET_CLIENT_ID;
@@ -8,6 +9,26 @@ const FATSECRET_INIT_URL = 'https://oauth.fatsecret.com/connect/token';
 const GOOGLE_SEARCH_API_KEY = process.env.GOOGLE_SEARCH_API_KEY;
 const GOOGLE_SEARCH_ENGINE_ID = process.env.GOOGLE_SEARCH_ENGINE_ID;
 const GOOGLE_SEARCH_API_URL = 'https://www.googleapis.com/customsearch/v1';
+
+function assertFatSecretConfig() {
+	const missing = findMissingEnvVars({
+		FATSECRET_CLIENT_ID,
+		FATSECRET_CLIENT_SECRET,
+	});
+	if (missing.length > 0) {
+		throw new MissingConfigurationError('FatSecret API', missing);
+	}
+}
+
+function assertGoogleSearchConfig() {
+	const missing = findMissingEnvVars({
+		GOOGLE_SEARCH_API_KEY,
+		GOOGLE_SEARCH_ENGINE_ID,
+	});
+	if (missing.length > 0) {
+		throw new MissingConfigurationError('Google Search API', missing);
+	}
+}
 
 // Dummy response for testing
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -27,6 +48,8 @@ let FATSECRET_ACCESS_TOKEN = null;
  * @returns {Promise<object>} - Object containing access token and expires_in
  */
 async function initFatSecretApi() {
+	assertFatSecretConfig();
+
 	const requestBody = 'grant_type=client_credentials&scope=basic';
 	const credentials = Buffer.from(`${FATSECRET_CLIENT_ID}:${FATSECRET_CLIENT_SECRET}`).toString(
 		'base64'
@@ -43,7 +66,7 @@ async function initFatSecretApi() {
 		});
 
 		if (!response.ok) {
-			throw new Error('Failed to fetch access token from FatSecret API');
+			throw new Error(`Failed to fetch access token from FatSecret API (status ${response.status})`);
 		}
 		const data = await response.json();
 		FATSECRET_ACCESS_TOKEN = data.access_token;
@@ -52,7 +75,10 @@ async function initFatSecretApi() {
 			expires_in: data.expires_in,
 		};
 	} catch (error) {
-		console.error('Error initializing FatSecret API:', error);
+		console.error(
+			'Error initializing FatSecret API:',
+			error instanceof Error ? error.message : 'Unknown error'
+		);
 		throw error;
 	}
 }
@@ -132,6 +158,8 @@ async function getFoodDataFromFatSecret(foodName) {
  * @returns {Promise<string|null>} - Image URL, or null if not found
  */
 async function getImageFromGoogle(foodName) {
+	assertGoogleSearchConfig();
+
 	try {
 		const response = await fetch(
 			`${GOOGLE_SEARCH_API_URL}?key=${GOOGLE_SEARCH_API_KEY}&cx=${GOOGLE_SEARCH_ENGINE_ID}&q=${encodeURIComponent(
@@ -140,7 +168,7 @@ async function getImageFromGoogle(foodName) {
 		);
 
 		if (!response.ok) {
-			throw new Error('Failed to fetch image from Google Search API');
+			throw new Error(`Failed to fetch image from Google Search API (status ${response.status})`);
 		}
 
 		const data = await response.json();
@@ -150,7 +178,10 @@ async function getImageFromGoogle(foodName) {
 
 		return imageUrl || null;
 	} catch (error) {
-		console.error(`Error fetching image for ${foodName}:`, error);
+		console.error(
+			`Error fetching image for ${foodName}:`,
+			error instanceof Error ? error.message : 'Unknown error'
+		);
 		return null;
 	}
 }

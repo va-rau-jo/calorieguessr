@@ -1,38 +1,82 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CalorieGuessr
 
-## Getting Started
+A daily game where you guess the calories in five foods. The frontend is a Next.js app backed by Firebase. A separate Express server (`src/server`) builds each day's game using Gemini, FatSecret, and Google Image Search.
 
-First, run the development server:
+## Requirements
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- Node.js 22+
+- A Firebase project with Firestore and Authentication turned on
+- A Gemini API key (server only)
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy with ngrok
+## Setup
 
 ```bash
-1. npm run build
-2. npm run start
-3. ngrok http 3000
+npm install
 ```
+
+Environment variables are checked by [`src/envValidation.js`](src/envValidation.js). A variable counts as missing if it is unset or blank. Error messages list the names of missing variables but never their values.
+
+### Firebase (frontend) → `.env.local`
+
+These are checked in [`src/app/firebase/config.ts`](src/app/firebase/config.ts). They need the `NEXT_PUBLIC_` prefix because the browser reads them. You can find them in Firebase Console → Project settings → General → Your apps → SDK setup and configuration.
+
+| Variable | Required |
+| --- | --- |
+| `NEXT_PUBLIC_FIREBASE_API_KEY` | ✓ |
+| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | ✓ |
+| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | ✓ |
+| `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` | ✓ |
+| `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | ✓ |
+| `NEXT_PUBLIC_FIREBASE_APP_ID` | ✓ |
+| `NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID` | |
+
+If any required variable is missing, the home page shows a configuration error, sign-in is turned off, and no game data loads. In development the error lists the missing names. In production it shows a generic message instead.
+
+### Server → `.env`
+
+The server loads `.env` with `dotenv`. At startup it logs a warning for each missing variable. Any request that needs a missing service gets an HTTP 503 response.
+
+| Variable | Used for | Source |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Food generation | [Google AI Studio](https://aistudio.google.com/api-keys) |
+| `FATSECRET_CLIENT_ID` | Nutrition lookup | [FatSecret Platform](https://platform.fatsecret.com) |
+| `FATSECRET_CLIENT_SECRET` | Nutrition lookup | FatSecret Platform |
+| `GOOGLE_SEARCH_API_KEY` | Food images | [Google Cloud Console](https://console.cloud.google.com/apis/credentials) |
+| `GOOGLE_SEARCH_ENGINE_ID` | Food images | [Programmable Search Engine](https://programmablesearchengine.google.com) |
+
+To generate daily games you also need a Firebase service account key at `src/server/serviceAccountKey.json`. See [`src/server/README.md`](src/server/README.md).
+
+> `.env*` and `serviceAccountKey.json` are gitignored. Never commit them.
+
+### Mock mode
+
+Set `NEXT_PUBLIC_E2E_MOCK=true` to skip Firebase and use built-in mock foods. No credentials are needed in this mode.
+
+## Running
+
+```bash
+npm run dev      # frontend on http://localhost:3000
+npm run server   # Express API on http://localhost:3001
+```
+
+Production:
+
+```bash
+npm run build
+npm run start
+ngrok http 3000  # optional public tunnel
+```
+
+## Testing
+
+```bash
+npm run test:unit                        # node:test, tests/unit
+npx playwright install chromium          # first time only
+npm run test:e2e                         # Playwright, tests/e2e
+```
+
+The E2E test builds the app in mock mode into `.next-e2e`, serves it on port 3099, and plays a full game. It needs no secrets.
+
+## CI
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the unit tests and the Playwright E2E test as parallel jobs on every push. If the E2E test fails, its traces are uploaded as a build artifact.
