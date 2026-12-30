@@ -153,11 +153,12 @@ async function getFoodDataFromFatSecret(foodName) {
 }
 
 /**
- * Get image URL for a food item from Google Search API
+ * Get ordered candidate image URLs for a food item from Google Search API.
+ * Prioritizes direct image file extensions (.jpg, .png, .jpeg, .webp).
  * @param {string} foodName - Name of the food to search for
- * @returns {Promise<string|null>} - Image URL, or null if not found
+ * @returns {Promise<string[]>} - Array of candidate image URLs
  */
-async function getImageFromGoogle(foodName) {
+async function getImageCandidatesFromGoogle(foodName) {
 	assertGoogleSearchConfig();
 
 	try {
@@ -172,18 +173,36 @@ async function getImageFromGoogle(foodName) {
 		}
 
 		const data = await response.json();
-		const imageUrl =
-			data.items?.find((item) => item.link.match(/\.(jpg|png|jpeg|webp)$/i))?.link ||
-			data.items?.[0]?.link;
+		const links = (data.items || [])
+			.map((item) => item?.link)
+			.filter((link) => typeof link === 'string' && link.trim().length > 0);
 
-		return imageUrl || null;
+		const directImageLinks = links.filter((link) => /\.(jpg|png|jpeg|webp)(?:$|\?)/i.test(link));
+		const otherLinks = links.filter((link) => !/\.(jpg|png|jpeg|webp)(?:$|\?)/i.test(link));
+
+		return [...new Set([...directImageLinks, ...otherLinks])];
 	} catch (error) {
 		console.error(
 			`Error fetching image for ${foodName}:`,
 			error instanceof Error ? error.message : 'Unknown error'
 		);
-		return null;
+		return [];
 	}
 }
 
-export { initFatSecretApi, getFoodDataFromFatSecret, getImageFromGoogle };
+/**
+ * Get image URL for a food item from Google Search API
+ * @param {string} foodName - Name of the food to search for
+ * @returns {Promise<string|null>} - Image URL, or null if not found
+ */
+async function getImageFromGoogle(foodName) {
+	const candidates = await getImageCandidatesFromGoogle(foodName);
+	return candidates[0] || null;
+}
+
+export {
+	initFatSecretApi,
+	getFoodDataFromFatSecret,
+	getImageCandidatesFromGoogle,
+	getImageFromGoogle,
+};

@@ -92,7 +92,11 @@ The E2E test builds the app in mock mode into `.next-e2e`, serves it on port 309
   ```
 - **Firebase Auth**: Ensure `va-rau-jo.github.io` is listed under **Firebase Console → Authentication → Settings → Authorized domains** for Google Sign-In on the live Pages site.
 
-## Daily Generation & Firebase `$0` Feasibility
+## Daily Generation & GitHub Actions Cron
+
+[`.github/workflows/generate-daily-game.yml`](.github/workflows/generate-daily-game.yml) runs `node src/server/generate_daily_game.js` daily at **23:30 UTC** (before UTC midnight) and on manual `workflow_dispatch`. Before writing to Firestore, the generator validates that all five food image URLs return HTTP 200.
+
+- **GitHub Actions secrets**: Configure `GEMINI_API_KEY`, `FATSECRET_CLIENT_ID`, `FATSECRET_CLIENT_SECRET`, `GOOGLE_SEARCH_API_KEY`, `GOOGLE_SEARCH_ENGINE_ID`, and `FIREBASE_SERVICE_ACCOUNT_JSON` (raw JSON or base64-encoded JSON) in **Settings → Secrets and variables → Actions**.
 
 The daily game generator (`src/server/generate_daily_game.js`) is **not** deployed to Firebase Cloud Functions because strict `$0` charges cannot be guaranteed:
 

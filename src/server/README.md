@@ -6,13 +6,18 @@ Run the following command:
 node src/server/generate_daily_game.js
 ```
 
-This will generate a new daily game and update the Firebase database.
+This will ensure daily games exist for today plus a 7-day lookahead buffer, skipping dates that already exist in Firestore, validating that all five food image URLs return HTTP 200, and uploading any missing dates.
+
+Optional environment variables / CLI flags:
+- `DAILY_GAME_DATE` / `--date YYYY_MM_DD`: Start/target date (defaults to today in `America/Los_Angeles`; when set without a lookahead value, only that single date is targeted).
+- `DAILY_GAME_LOOKAHEAD_DAYS` / `--lookahead-days N`: Number of upcoming days after the start date to pre-generate (`0`–`30`; defaults to `7` when `date` is unset, `0` when `date` is set).
+- `DAILY_GAME_FORCE` / `--force`: Overwrite existing `dailyFoods/{date}` documents instead of skipping them.
 
 ### Required for offline server functionality:
 
-#### serviceAccountKey.json
+#### serviceAccountKey.json (or `FIREBASE_SERVICE_ACCOUNT_JSON`)
 
-The `serviceAccountKey.json` file is required for offline server functionality. It contains the credentials needed to access Firebase services.
+The `serviceAccountKey.json` file is required for local server functionality. In CI (such as `.github/workflows/generate-daily-game.yml`), set `FIREBASE_SERVICE_ACCOUNT_JSON` to the service account JSON string (or its base64-encoded form) instead.
 
 To obtain the `serviceAccountKey.json` file:
 

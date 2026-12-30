@@ -1,0 +1,59 @@
+name: Generate Daily Game
+
+on:
+  schedule:
+    # Runs daily at 23:30 UTC (30 minutes before UTC midnight)
+    - cron: '30 23 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Optional start/target date in YYYY_MM_DD format (defaults to today)'
+        required: false
+        type: string
+      lookahead_days:
+        description: 'Optional upcoming days to pre-generate (defaults to 7 when date is unset, 0 when date is set)'
+        required: false
+        type: string
+      force:
+        description: 'Overwrite existing daily games for target dates'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generate-daily-game
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate and validate daily game
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Generate daily game payload (staged)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FATSECRET_CLIENT_ID: ${{ secrets.FATSECRET_CLIENT_ID }}
+          FATSECRET_CLIENT_SECRET: ${{ secrets.FATSECRET_CLIENT_SECRET }}
+          GOOGLE_SEARCH_API_KEY: ${{ secrets.GOOGLE_SEARCH_API_KEY }}
+          GOOGLE_SEARCH_ENGINE_ID: ${{ secrets.GOOGLE_SEARCH_ENGINE_ID }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          DAILY_GAME_DATE: ${{ inputs.date }}
+          DAILY_GAME_LOOKAHEAD_DAYS: ${{ inputs.lookahead_days }}
+          DAILY_GAME_FORCE: ${{ inputs.force }}
+        run: node src/server/generate_daily_game.js --stage "${{ runner.temp }}/staged-daily-games.json"
+      - name: Pre-publish validate image URLs and calories
+        run: node src/server/generate_daily_game.js --validate-staged "${{ runner.temp }}/staged-daily-games.json"
+      - name: Publish validated daily games to Firestore
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: node src/server/generate_daily_game.js --publish-staged "${{ runner.temp }}/staged-daily-games.json"

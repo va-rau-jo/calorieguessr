@@ -15,6 +15,8 @@ function getAiClient() {
 	return aiClient;
 }
 
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 /**
  * Generates content using the Gemini model.
  * @param {string} prompt - The text prompt to send to the model.
@@ -22,12 +24,13 @@ function getAiClient() {
  */
 async function generateContent(prompt) {
 	const ai = getAiClient();
-	console.log(`Sending prompt to Gemini:\n"${prompt}"`);
+	const model = (process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim();
+	console.log(`Sending prompt to Gemini (${model}):\n"${prompt}"`);
 
 	try {
 		// 1. Call the model
 		const response = await ai.models.generateContent({
-			model: 'gemini-2.5-flash', // Use a fast and capable model
+			model,
 			contents: prompt,
 		});
 
