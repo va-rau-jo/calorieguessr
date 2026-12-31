@@ -2,8 +2,8 @@ name: Generate Daily Game
 
 on:
   schedule:
-    # Runs daily at 23:30 UTC (30 minutes before UTC midnight)
-    - cron: '30 23 * * *'
+    # Runs daily at 20:00 UTC (12:00 PM PST / 1:00 PM PDT)
+    - cron: '0 20 * * *'
   workflow_dispatch:
     inputs:
       date:

@@ -704,7 +704,7 @@ describe('parseServiceAccountJson', () => {
 });
 
 describe('GitHub Actions daily game generator workflow invariants', () => {
-	it('schedules the generator before UTC midnight and injects required secrets safely', () => {
+	it('schedules the generator daily at 20:00 UTC (12:00 PM PT) and injects required secrets safely', () => {
 		const workflowPath = path.join(REPO_ROOT, '.github', 'workflows', 'generate-daily-game.yml');
 		const workflow = fs.readFileSync(workflowPath, 'utf8');
 
@@ -712,8 +712,8 @@ describe('GitHub Actions daily game generator workflow invariants', () => {
 		assert.ok(cronMatch, 'Expected a daily UTC cron schedule');
 		const minute = Number(cronMatch[1]);
 		const hour = Number(cronMatch[2]);
-		assert.equal(hour, 23, 'Expected cron to run in the 23:xx UTC hour before UTC midnight');
-		assert.ok(minute >= 0 && minute <= 59, 'Expected valid cron minute');
+		assert.equal(hour, 20, 'Expected cron to run at 20:00 UTC (12:00 PM PST)');
+		assert.equal(minute, 0, 'Expected cron to run on the hour');
 
 		assert.match(workflow, /workflow_dispatch:/);
 		assert.match(workflow, /lookahead_days:/);
