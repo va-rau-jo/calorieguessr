@@ -45,6 +45,11 @@ export const MIN_VALID_CALORIES = 1;
 export const MAX_VALID_CALORIES = 10_000;
 const CLIENT_APP_NAME = 'generate-daily-game';
 const DEFAULT_IMAGE_CHECK_TIMEOUT_MS = 10_000;
+const DEFAULT_IMAGE_RETRY_DELAY_MS = 1_500;
+const MAX_IMAGE_429_RETRIES = 2;
+const STAGED_VALIDATION_TTL_MS = 10 * 60 * 1000;
+const IMAGE_CHECK_USER_AGENT =
+	'CalorieGuessrBot/1.0 (https://github.com/va-rau-jo/calorieguessr)';
 
 /**
  * Parse a boolean flag from a boolean or string value.
@@ -344,7 +349,12 @@ async function generateFoodNames(count, foodNames) {
  * @returns {Promise<{ ok: boolean, status: number | null, method: string | null, url: string, error?: string }>}
  */
 export async function validateImageUrl(imageUrl, options = {}) {
-	const { fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_IMAGE_CHECK_TIMEOUT_MS } = options;
+	const {
+		fetchImpl = globalThis.fetch,
+		timeoutMs = DEFAULT_IMAGE_CHECK_TIMEOUT_MS,
+		retryDelayMs = DEFAULT_IMAGE_RETRY_DELAY_MS,
+		max429Retries = MAX_IMAGE_429_RETRIES,
+	} = options;
 
 	if (typeof imageUrl !== 'string' || !imageUrl.trim()) {
 		return {
@@ -380,40 +390,75 @@ export async function validateImageUrl(imageUrl, options = {}) {
 		};
 	}
 
-	const probe = async (method) => {
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), timeoutMs);
-		try {
-			const response = await fetchImpl(trimmedUrl, {
-				method,
-				redirect: 'follow',
-				signal: controller.signal,
-				headers: {
-					Accept: 'image/*,*/*;q=0.8',
-				},
-			});
-			// Avoid downloading the full image body on GET checks
-			if (method === 'GET' && response?.body && typeof response.body.cancel === 'function') {
-				try {
-					await response.body.cancel();
-				} catch {
-					// Ignore stream cancellation errors
-				}
+	const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+	const getRetryAfterMs = (response, attempt) => {
+		const raw =
+			typeof response?.headers?.get === 'function'
+				? response.headers.get('retry-after')
+				: null;
+		if (raw) {
+			const seconds = Number(raw);
+			if (Number.isFinite(seconds) && seconds > 0) {
+				return Math.min(seconds * 1000, 10_000);
 			}
-			return { status: response.status, error: null };
-		} catch (error) {
-			return {
-				status: null,
-				error: error instanceof Error ? error.message : String(error),
-			};
-		} finally {
-			clearTimeout(timer);
 		}
+		return retryDelayMs * (attempt + 1);
+	};
+
+	const probe = async (method) => {
+		let lastResult = { status: null, error: null };
+		for (let attempt = 0; attempt <= max429Retries; attempt += 1) {
+			const controller = new AbortController();
+			const timer = setTimeout(() => controller.abort(), timeoutMs);
+			try {
+				const response = await fetchImpl(trimmedUrl, {
+					method,
+					redirect: 'follow',
+					signal: controller.signal,
+					headers: {
+						Accept: 'image/*,*/*;q=0.8',
+						'User-Agent': IMAGE_CHECK_USER_AGENT,
+					},
+				});
+				// Avoid downloading the full image body on GET checks
+				if (method === 'GET' && response?.body && typeof response.body.cancel === 'function') {
+					try {
+						await response.body.cancel();
+					} catch {
+						// Ignore stream cancellation errors
+					}
+				}
+				lastResult = { status: response.status, error: null };
+				if (response.status === 429 && attempt < max429Retries) {
+					const waitMs = getRetryAfterMs(response, attempt);
+					if (waitMs > 0) {
+						await sleep(waitMs);
+					}
+					continue;
+				}
+				return lastResult;
+			} catch (error) {
+				lastResult = {
+					status: null,
+					error: error instanceof Error ? error.message : String(error),
+				};
+				return lastResult;
+			} finally {
+				clearTimeout(timer);
+			}
+		}
+		return lastResult;
 	};
 
 	const headResult = await probe('HEAD');
 	if (headResult.status === 200) {
 		return { ok: true, status: 200, method: 'HEAD', url: trimmedUrl };
+	}
+
+	// If HEAD was rate-limited (429) even after retries, wait briefly before attempting GET
+	if (headResult.status === 429 && retryDelayMs > 0) {
+		await sleep(retryDelayMs);
 	}
 
 	const getResult = await probe('GET');
@@ -711,14 +756,20 @@ async function processFoodItem(foodName, options = {}) {
  * @returns {Promise<{ written: boolean, skipped: boolean, date: string }>}
  */
 export async function uploadToFirebase(db, foods, date, options = {}) {
-	const { force = false } = options;
+	const { force = false, skipImageValidation = false } = options;
 	console.log(
-		'Validating calorie values and food image URLs before uploading to Firebase for date:',
+		skipImageValidation
+			? 'Validating calorie values (image URLs already pre-validated) before uploading to Firebase for date:'
+			: 'Validating calorie values and food image URLs before uploading to Firebase for date:',
 		date
 	);
 	try {
-		// Hard gate: all five foods must have valid calories and HTTP 200 image URLs before any Firestore write
-		await validateDailyGameFoods(foods, options);
+		// Hard gate: all five foods must have valid calories (and HTTP 200 image URLs unless already pre-validated in this run)
+		if (skipImageValidation) {
+			validateFoodCalories(foods, options);
+		} else {
+			await validateDailyGameFoods(foods, options);
+		}
 
 		// Idempotency guard: do not overwrite an existing daily game unless forced
 		if (!force && (await dailyGameExists(db, date))) {
@@ -1108,7 +1159,13 @@ export async function validateStagedDailyGames(payload, options = {}) {
 export async function validateStagedDailyGamesFile(filePath, options = {}) {
 	const raw = fs.readFileSync(filePath, 'utf8');
 	const payload = JSON.parse(raw);
-	return validateStagedDailyGames(payload, options);
+	const result = await validateStagedDailyGames(payload, options);
+	const updatedPayload = {
+		...payload,
+		validatedAt: new Date().toISOString(),
+	};
+	fs.writeFileSync(filePath, JSON.stringify(updatedPayload, null, 2), 'utf8');
+	return result;
 }
 
 /**
@@ -1149,11 +1206,22 @@ export async function publishStagedDailyGamesFile(filePath, options = {}) {
 	const publishedDates = [];
 	const skippedDates = [];
 
+	const validatedAtMs =
+		typeof payload.validatedAt === 'string' ? Date.parse(payload.validatedAt) : NaN;
+	const hasFreshValidation =
+		Number.isFinite(validatedAtMs) &&
+		Date.now() - validatedAtMs >= 0 &&
+		Date.now() - validatedAtMs <= STAGED_VALIDATION_TTL_MS;
+
 	for (const game of payload.games) {
 		const normalizedDate = normalizeUnderscoreDate(game.date);
 		const uploadResult = await uploadToFirebaseImpl(adminDb, game.foods, normalizedDate, {
 			...options,
 			force,
+			skipImageValidation:
+				options.skipImageValidation !== undefined
+					? options.skipImageValidation
+					: hasFreshValidation,
 		});
 		if (uploadResult?.skipped) {
 			skippedDates.push(normalizedDate);

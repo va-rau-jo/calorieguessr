@@ -850,3 +850,71 @@ describe('generateDailyGame replacement retries and fail-fast behavior', () => {
 		assert.equal(fs.existsSync(tmpStage), false);
 	});
 });
+
+describe('validateImageUrl 429 retry and User-Agent header', () => {
+	it('sends a descriptive User-Agent header and retries on HTTP 429', async () => {
+		let attempts = 0;
+		let capturedUserAgent = '';
+		const fetchImpl = async (_url, init) => {
+			attempts += 1;
+			capturedUserAgent = init?.headers?.['User-Agent'] || '';
+			if (attempts === 1) {
+				return { status: 429 };
+			}
+			return { status: 200 };
+		};
+
+		const result = await validateImageUrl(
+			'https://upload.wikimedia.org/wikipedia/commons/sample.jpg',
+			{ fetchImpl, retryDelayMs: 1 }
+		);
+		assert.equal(result.ok, true);
+		assert.equal(result.status, 200);
+		assert.equal(result.method, 'HEAD');
+		assert.equal(attempts, 2);
+		assert.match(capturedUserAgent, /CalorieGuessrBot/);
+	});
+
+	it('skips redundant image re-probing in publishStagedDailyGamesFile after validateStagedDailyGamesFile', async () => {
+		const { db, getState } = createMockFirestore();
+		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'calorieguessr-validated-'));
+		const stagePath = path.join(tmpDir, 'staged.json');
+
+		try {
+			fs.writeFileSync(
+				stagePath,
+				JSON.stringify({
+					targetDates: ['2026_12_31'],
+					skippedDates: [],
+					force: false,
+					games: [{ date: '2026_12_31', foods: makeSampleFoods(5) }],
+				}),
+				'utf8'
+			);
+
+			let validateFetches = 0;
+			await validateStagedDailyGamesFile(stagePath, {
+				fetchImpl: async () => {
+					validateFetches += 1;
+					return { status: 200 };
+				},
+			});
+			assert.equal(validateFetches, 5);
+
+			let publishFetches = 0;
+			const publishResult = await publishStagedDailyGamesFile(stagePath, {
+				adminDb: db,
+				fetchImpl: async () => {
+					publishFetches += 1;
+					return { status: 429 };
+				},
+			});
+
+			assert.equal(publishFetches, 0);
+			assert.deepEqual(publishResult.publishedDates, ['2026_12_31']);
+			assert.equal(getState().dailySetCalls.length, 1);
+		} finally {
+			fs.rmSync(tmpDir, { recursive: true, force: true });
+		}
+	});
+});
