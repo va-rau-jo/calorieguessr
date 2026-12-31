@@ -30,7 +30,7 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 const Button: React.FC<ButtonProps> = ({
 	color = ButtonColor.Secondary,
 	size = ButtonSize.Medium,
-	round = ButtonRound.Large,
+	round = ButtonRound.Full,
 	disabled = false,
 	additionalClassNames = '',
 	onClick,
@@ -38,58 +38,60 @@ const Button: React.FC<ButtonProps> = ({
 	...props
 }) => {
 	const baseClasses =
-		' font-bold rounded transition-transform duration-200 ease-in-out hover:scale-105 cursor-pointer uppercase';
+		'inline-flex items-center justify-center font-semibold tracking-tight transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#275338] dark:focus-visible:ring-emerald-400';
 
 	const sizeClasses = {
 		[ButtonSize.Small]: 'text-sm py-2 px-4',
-		[ButtonSize.Medium]: 'text-base py-2 px-4',
-		[ButtonSize.Large]: 'text-xl py-4 px-8',
-		[ButtonSize.ExtraLarge]: 'text-2xl py-4 px-12',
+		[ButtonSize.Medium]: 'text-sm py-2.5 px-5',
+		[ButtonSize.Large]: 'text-base py-3 px-7',
+		[ButtonSize.ExtraLarge]: 'text-base py-3.5 px-9',
 	};
 
 	const colorClasses = {
 		[ButtonColor.Lime]: {
-			base: 'bg-[#2DA87B] text-white',
-			hover: 'hover:bg-[#248561]',
-			disabled: 'bg-[#79ab99] cursor-not-allowed',
+			base: 'bg-[#275338] text-[#FDFBF7] shadow-sm dark:bg-[#2F7A52] dark:text-slate-50',
+			hover: 'hover:bg-[#1E422C] dark:hover:bg-[#256442]',
+			disabled: 'opacity-50 cursor-not-allowed',
 		},
 		[ButtonColor.Green]: {
-			base: 'bg-green-500 text-white',
-			hover: 'hover:bg-green-700',
-			disabled: 'bg-green-300 cursor-not-allowed',
+			base: 'bg-[#275338] text-[#FDFBF7] shadow-sm dark:bg-emerald-600 dark:text-white',
+			hover: 'hover:bg-[#1E422C] dark:hover:bg-emerald-500',
+			disabled: 'opacity-50 cursor-not-allowed',
 		},
 		[ButtonColor.Blue]: {
-			base: 'bg-blue-500 text-white',
-			hover: 'hover:bg-blue-700',
-			disabled: 'bg-blue-300 cursor-not-allowed',
+			base: 'bg-[#275338] text-[#FDFBF7] shadow-sm dark:bg-[#2F7A52] dark:text-slate-50',
+			hover: 'hover:bg-[#1E422C] dark:hover:bg-[#256442]',
+			disabled: 'opacity-50 cursor-not-allowed',
 		},
 		[ButtonColor.Secondary]: {
-			base: 'bg-gray-700 text-white',
-			hover: 'hover:bg-gray-700',
-			disabled: 'bg-gray-300 cursor-not-allowed',
+			base: 'border border-[#D5CFC2] bg-[#FFFDF9] text-[#1F2922] dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100',
+			hover: 'hover:bg-[#EFECE4] dark:hover:bg-slate-700',
+			disabled: 'opacity-50 cursor-not-allowed',
 		},
 		[ButtonColor.Danger]: {
-			base: 'bg-red-500 text-white',
-			hover: 'hover:bg-red-700',
-			disabled: 'bg-red-300 cursor-not-allowed',
+			base: 'bg-rose-600 text-white shadow-sm',
+			hover: 'hover:bg-rose-700',
+			disabled: 'opacity-50 cursor-not-allowed',
 		},
 	};
 
 	const roundClasses = {
-		[ButtonRound.Large]: 'rounded-lg',
+		[ButtonRound.Large]: 'rounded-full',
 		[ButtonRound.Full]: 'rounded-full',
 	};
 
 	const disabledClasses = disabled ? colorClasses[color].disabled : colorClasses[color].hover;
 
-	const className = `
-    ${baseClasses}
-    ${additionalClassNames}
-    ${sizeClasses[size]}
-    ${colorClasses[color].base}
-    ${roundClasses[round]}
-    ${disabledClasses}
-  `;
+	const className = [
+		baseClasses,
+		sizeClasses[size],
+		colorClasses[color].base,
+		roundClasses[round],
+		disabledClasses,
+		additionalClassNames,
+	]
+		.filter(Boolean)
+		.join(' ');
 
 	return (
 		<button className={className} onClick={onClick} disabled={disabled} {...props}>

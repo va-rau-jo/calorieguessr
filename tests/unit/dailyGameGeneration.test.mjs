@@ -4,6 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+	extractUsdaServingCalories,
+	isFatSecretIpError,
+} from '../../src/server/api_utils.js';
+import {
 	DEFAULT_LOOKAHEAD_DAYS,
 	FOODS_PER_GAME,
 	MAX_VALID_CALORIES,
@@ -754,5 +758,95 @@ describe('GitHub Actions daily game generator workflow invariants', () => {
 				`Expected ${secretName} to be injected via GitHub Actions secrets`
 			);
 		}
+	});
+});
+
+describe('FatSecret IP error detection and USDA fallback helpers', () => {
+	it('detects FatSecret error code 21 and Invalid IP address messages', () => {
+		assert.equal(isFatSecretIpError({ code: 21, message: 'Invalid IP address detected' }), true);
+		assert.equal(isFatSecretIpError(new Error("Invalid IP address detected: '20.1.2.3'")), true);
+		assert.equal(isFatSecretIpError({ code: 2, message: 'Invalid token' }), false);
+	});
+
+	it('extracts per-serving calories from USDA labelNutrients, servingSize, or foodPortions', () => {
+		assert.equal(
+			extractUsdaServingCalories({
+				labelNutrients: { calories: { value: 540.4 } },
+			}),
+			540
+		);
+		assert.equal(
+			extractUsdaServingCalories({
+				foodNutrients: [{ nutrient: { name: 'Energy', unitName: 'kcal' }, amount: 257 }],
+				foodPortions: [{ gramWeight: 219 }],
+			}),
+			563
+		);
+		assert.equal(
+			extractUsdaServingCalories({
+				foodNutrients: [{ nutrient: { name: 'Energy', unitName: 'kcal' }, amount: 300 }],
+				servingSize: 150,
+				servingSizeUnit: 'g',
+			}),
+			450
+		);
+		assert.equal(extractUsdaServingCalories({}), null);
+	});
+});
+
+describe('generateDailyGame replacement retries and fail-fast behavior', () => {
+	it('retries missing items when some processFoodItem calls return null', async () => {
+		const { db } = createMockFirestore();
+		const requestedCounts = [];
+		let callIndex = 0;
+
+		const summary = await generateDailyGame({
+			date: '2026_12_31',
+			adminDb: db,
+			fetchImpl: async () => ({ status: 200 }),
+			initFatSecretImpl: async () => {},
+			fetchExistingFoodNamesImpl: async () => [],
+			generateFoodNamesImpl: async (count) => {
+				requestedCounts.push(count);
+				callIndex += 1;
+				return Array.from({ length: count }, (_, idx) => `Batch${callIndex} Food ${idx + 1}`);
+			},
+			processFoodItemImpl: async (foodName) => {
+				if (foodName === 'Batch1 Food 2' || foodName === 'Batch1 Food 4') {
+					return null;
+				}
+				return {
+					name: foodName,
+					calories: 400,
+					imageUrl: `https://images.example.com/${encodeURIComponent(foodName)}.jpg`,
+				};
+			},
+		});
+
+		assert.deepEqual(requestedCounts, [5, 2]);
+		assert.deepEqual(summary.generatedDates, ['2026_12_31']);
+	});
+
+	it('fails fast instead of staging null items when retries cannot produce 5 valid foods', async () => {
+		const { db } = createMockFirestore();
+		const tmpStage = path.join(os.tmpdir(), `calorieguessr-failfast-${Date.now()}.json`);
+
+		await assert.rejects(
+			() =>
+				generateDailyGame({
+					date: '2026_12_31',
+					stage: tmpStage,
+					maxAttempts: 2,
+					adminDb: db,
+					initFatSecretImpl: async () => {},
+					fetchExistingFoodNamesImpl: async () => [],
+					generateFoodNamesImpl: async (count) =>
+						Array.from({ length: count }, (_, idx) => `Broken Food ${idx + 1}`),
+					processFoodItemImpl: async () => null,
+				}),
+			/Failed to generate 5 valid foods for 2026_12_31 after 2 attempt\(s\) \(got 0\)/
+		);
+
+		assert.equal(fs.existsSync(tmpStage), false);
 	});
 });

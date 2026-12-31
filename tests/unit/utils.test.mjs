@@ -5,6 +5,7 @@ import {
 	dateToUnderscore,
 	stringToUnderscore,
 	getTodaysDateAsUnderscoreString,
+	extractFatSecretUrl,
 	parseCaloriesFromJson,
 } from '../../src/utils.js';
 
@@ -120,6 +121,52 @@ describe('parseCaloriesFromJson', () => {
 		);
 	});
 
+	it('scales countable piece servings when requested quantity differs from FatSecret serving count', () => {
+		assert.equal(
+			parseCaloriesFromJson(
+				{
+					food_name: 'Handcrafted Tenders',
+					food_description: 'Per 1 tender - Calories: 170kcal | Fat: 6g',
+				},
+				'Popeyes 3-piece Handcrafted Tenders'
+			),
+			510
+		);
+		assert.equal(
+			parseCaloriesFromJson(
+				{
+					food_name: 'Chicken McNuggets',
+					food_description: 'Per 4 pieces - Calories: 170kcal | Fat: 10g',
+				},
+				"McDonald's 10-piece Chicken McNuggets"
+			),
+			425
+		);
+	});
+
+	it('does not double-multiply when FatSecret food_name already includes the piece count or uses Per 1 serving', () => {
+		assert.equal(
+			parseCaloriesFromJson(
+				{
+					food_name: 'Tenders - Blackened - 3 Pieces',
+					food_description: 'Per 1 serving - Calories: 170kcal | Fat: 6.00g | Carbs: 3.00g | Protein: 37.00g',
+				},
+				'Popeyes 3-piece Handcrafted Tenders'
+			),
+			170
+		);
+		assert.equal(
+			parseCaloriesFromJson(
+				{
+					food_name: 'Turkey Breast Sub',
+					food_description: 'Per 1 sandwich - Calories: 270kcal',
+				},
+				'Subway 6-inch Turkey Breast Sub'
+			),
+			270
+		);
+	});
+
 	it('returns null on missing, malformed, or non-matching inputs', () => {
 		assert.equal(parseCaloriesFromJson(null), null);
 		assert.equal(parseCaloriesFromJson(undefined), null);
@@ -127,5 +174,29 @@ describe('parseCaloriesFromJson', () => {
 		assert.equal(parseCaloriesFromJson({}), null);
 		assert.equal(parseCaloriesFromJson({ food_description: 400 }), null);
 		assert.equal(parseCaloriesFromJson({ food_description: 'Fat: 10g | Protein: 5g' }), null);
+	});
+});
+
+describe('extractFatSecretUrl', () => {
+	it('extracts valid HTTP(S) food_url from object or array responses', () => {
+		assert.equal(
+			extractFatSecretUrl({
+				food_url: 'https://foods.fatsecret.com/calories-nutrition/burger-king/whopper',
+			}),
+			'https://foods.fatsecret.com/calories-nutrition/burger-king/whopper'
+		);
+		assert.equal(
+			extractFatSecretUrl([
+				{ food_url: 'https://foods.fatsecret.com/calories-nutrition/popeyes/tenders' },
+			]),
+			'https://foods.fatsecret.com/calories-nutrition/popeyes/tenders'
+		);
+	});
+
+	it('returns null for missing, invalid, or non-HTTP(S) URLs', () => {
+		assert.equal(extractFatSecretUrl(null), null);
+		assert.equal(extractFatSecretUrl({}), null);
+		assert.equal(extractFatSecretUrl({ food_url: 'javascript:alert(1)' }), null);
+		assert.equal(extractFatSecretUrl({ food_url: 'not-a-url' }), null);
 	});
 });

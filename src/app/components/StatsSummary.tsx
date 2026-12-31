@@ -9,9 +9,9 @@ interface StatsSummaryProps {
 }
 
 export default function StatsSummary({ stats, className = '' }: StatsSummaryProps) {
+	const streakUnit = stats.currentStreak === 1 ? 'day' : 'days';
 	const items = [
-		{ label: 'Streak', value: `${stats.currentStreak}d` },
-		{ label: 'Best', value: `${stats.bestStreak}d` },
+		{ label: 'Streak', value: `${stats.currentStreak} ${streakUnit}` },
 		{ label: 'Accuracy', value: `${stats.averageAccuracy}%` },
 		{ label: 'Played', value: String(stats.gamesPlayed) },
 	];
@@ -19,12 +19,16 @@ export default function StatsSummary({ stats, className = '' }: StatsSummaryProp
 	return (
 		<section
 			aria-label='Personal stats'
-			className={`grid grid-cols-4 gap-4 rounded-2xl border border-slate-700/80 bg-slate-900/60 px-6 py-4 text-center ${className}`}
+			className={`grid grid-cols-3 gap-3 rounded-2xl border border-[#E5E0D5] bg-[#F6F4EE]/80 px-5 py-4 text-center dark:border-slate-700/80 dark:bg-slate-900/60 ${className}`}
 		>
 			{items.map((item) => (
 				<div key={item.label} className='flex flex-col items-center'>
-					<span className='text-2xl font-bold font-mono text-white'>{item.value}</span>
-					<span className='text-xs uppercase tracking-wider text-slate-400'>{item.label}</span>
+					<span className='font-serif text-2xl font-bold tabular-nums text-[#1E3A28] dark:text-slate-100'>
+						{item.value}
+					</span>
+					<span className='mt-0.5 text-[11px] font-medium uppercase tracking-wider text-[#6B786F] dark:text-slate-400'>
+						{item.label}
+					</span>
 				</div>
 			))}
 		</section>

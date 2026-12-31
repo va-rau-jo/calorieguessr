@@ -39,12 +39,60 @@ export function getTodaysDateAsUnderscoreString() {
 	return `${year}_${month}_${day}`;
 }
 
+const COUNTABLE_UNIT_PATTERN =
+	'(?:pieces?|pcs?|tenders?|nuggets?|mcnuggets?|wings?|strips?|slices?|sticks?|bites?|tacos?|sliders?|cookies?|donuts?|doughnuts?)';
+
+function extractCountableQuantity(text) {
+	if (typeof text !== 'string' || !text.trim()) {
+		return null;
+	}
+	const hyphenOrSpacePattern = new RegExp(
+		`\\b(\\d+)\\s*-?\\s*${COUNTABLE_UNIT_PATTERN}\\b`,
+		'i'
+	);
+	const match = text.match(hyphenOrSpacePattern);
+	if (!match) {
+		return null;
+	}
+	const count = parseInt(match[1], 10);
+	return Number.isFinite(count) && count > 0 ? count : null;
+}
+
 /**
- * Parse calories from JSON data
- * @param jsonData - JSON data containing food description.
- * @returns Calories as a number, or null if unavailable
+ * Extract a validated HTTP(S) FatSecret food_url from a FatSecret API response object or array.
+ * @param {object|object[]} jsonData
+ * @returns {string|null}
  */
-export function parseCaloriesFromJson(jsonData) {
+export function extractFatSecretUrl(jsonData) {
+	const item = Array.isArray(jsonData) ? jsonData[0] : jsonData;
+	if (!item || typeof item !== 'object') {
+		return null;
+	}
+	const rawUrl = item['food_url'];
+	if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+		return null;
+	}
+	try {
+		const parsed = new URL(rawUrl.trim());
+		if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+			return parsed.toString();
+		}
+	} catch {
+		return null;
+	}
+	return null;
+}
+
+/**
+ * Parse calories from FatSecret JSON data, adjusting for fractional servings (Per 1/N)
+ * and countable piece-size mismatches (e.g. requested "3-piece Tenders" when FatSecret
+ * returns "Per 1 tender" or "Per 1 piece").
+ *
+ * @param {object|object[]} jsonData - JSON data containing food description.
+ * @param {string} [requestedFoodName] - Optional original food name queried from FatSecret.
+ * @returns {number|null} Calories as a number, or null if unavailable
+ */
+export function parseCaloriesFromJson(jsonData, requestedFoodName = '') {
 	const item = Array.isArray(jsonData) ? jsonData[0] : jsonData;
 	if (!item || typeof item !== 'object') {
 		return null;
@@ -67,6 +115,18 @@ export function parseCaloriesFromJson(jsonData) {
 			const multiplier = parseInt(fractionMatch[1], 10);
 			if (!isNaN(multiplier) && multiplier > 0) {
 				calories *= multiplier;
+			}
+		} else if (requestedFoodName) {
+			const requestedCount = extractCountableQuantity(requestedFoodName);
+			const foodNameCount = extractCountableQuantity(item['food_name'] || '');
+			const servingCountMatch = afterPer.match(
+				new RegExp(`^(\\d+)\\s*${COUNTABLE_UNIT_PATTERN}\\b`, 'i')
+			);
+			if (requestedCount && servingCountMatch && !foodNameCount) {
+				const servingCount = parseInt(servingCountMatch[1], 10);
+				if (servingCount > 0 && servingCount !== requestedCount) {
+					calories = Math.round((calories * requestedCount) / servingCount);
+				}
 			}
 		}
 	}

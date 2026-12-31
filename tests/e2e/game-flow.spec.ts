@@ -86,7 +86,9 @@ test('primary end-to-end daily game flow, cookie persistence, and past games int
 
 		const foodImage = page.locator(`img[alt="${round.name}"]`);
 		await expect(foodImage).toBeVisible();
-		expect(await foodImage.evaluate((img: HTMLImageElement) => img.naturalWidth > 0)).toBe(true);
+		await expect
+			.poll(() => foodImage.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0))
+			.toBe(true);
 
 		const guessInput = page.getByPlaceholder('Enter your guess');
 		await expect(guessInput).toBeVisible();
@@ -119,11 +121,14 @@ test('primary end-to-end daily game flow, cookie persistence, and past games int
 
 	const finalBubbles = page.locator('main span.rounded-\\[1vw\\]');
 	await expect(finalBubbles).toHaveText(EXPECTED_ROUND_SCORES);
+	await expect(page.locator('main').getByText('Guess', { exact: true })).toHaveCount(5);
+	await expect(page.locator('main').getByText('Actual', { exact: true })).toHaveCount(5);
 
 	// Verify personal stats and shareable daily result summary
 	const finalStats = page.getByLabel('Personal stats');
 	await expect(finalStats).toBeVisible();
-	await expect(finalStats).toContainText('1d');
+	await expect(finalStats).toContainText('1 day');
+	await expect(finalStats).not.toContainText('Best');
 	await expect(finalStats).toContainText('78%');
 	await expect(finalStats).toContainText('1');
 
@@ -150,11 +155,12 @@ test('primary end-to-end daily game flow, cookie persistence, and past games int
 	await expect(page.locator('main span.rounded-\\[1vw\\]')).toHaveText(EXPECTED_ROUND_SCORES);
 	await expect(page.getByLabel('Personal stats')).toContainText('78%');
 
-	// 5. Home Page Personal Stats & Past Games Integration (/past-games)
+	// 5. Home Page Personal Stats & Past Games Calendar Integration (/past-games)
 	await page.goto('/');
 	const homeStats = page.getByLabel('Personal stats');
 	await expect(homeStats).toBeVisible();
-	await expect(homeStats).toContainText('1d');
+	await expect(homeStats).toContainText('1 day');
+	await expect(homeStats).not.toContainText('Best');
 	await expect(homeStats).toContainText('78%');
 	const storedGuestStats = await page.evaluate(() =>
 		JSON.parse(window.localStorage.getItem('calorieGuessrPlayerStats') || 'null')
@@ -167,26 +173,23 @@ test('primary end-to-end daily game flow, cookie persistence, and past games int
 	await expect(page).toHaveURL(/\/past-games$/);
 	await expect(page.getByRole('heading', { name: 'Past Games' })).toBeVisible();
 
-	const todayCard = page
-		.locator('div.bg-white.rounded-lg')
-		.filter({ hasText: todaysDate })
-		.first();
-	await expect(todayCard).toBeVisible();
-	await expect(todayCard.getByText(`Total: ${EXPECTED_FINAL_SCORE}`)).toBeVisible();
-	await expect(todayCard.locator('span.rounded-\\[1vw\\]')).toHaveText(EXPECTED_ROUND_SCORES);
-	await expect(todayCard.getByRole('button', { name: 'Continue' })).toHaveCount(0);
-	await expect(todayCard.getByRole('button', { name: 'Play!' })).toHaveCount(0);
+	const todayCell = page.locator(`button[data-date="${todaysDate}"][data-has-game="true"]`);
+	await expect(todayCell).toBeVisible();
+	await expect(todayCell).toContainText(String(EXPECTED_FINAL_SCORE));
 
-	const pastCard = page
-		.locator('div.bg-white.rounded-lg')
-		.filter({ hasText: '2025-12-02' })
-		.first();
-	await expect(pastCard).toBeVisible();
-	const pastPlayButton = pastCard.getByRole('button', { name: 'Play!' });
-	await expect(pastPlayButton).toBeVisible();
-	await expect(pastPlayButton).toBeEnabled();
+	const emptyDayCell = page.locator('div[data-has-game="false"]').first();
+	await expect(emptyDayCell).toBeVisible();
+	await expect(emptyDayCell).toHaveAttribute('title', 'No game');
+	await emptyDayCell.hover();
+	await expect(emptyDayCell.getByText('No game')).toBeVisible();
 
-	// Click <- Back and verify navigation returns cleanly to Home
+	// Clicking a game day navigates to that game
+	await todayCell.click();
+	await expect(page).toHaveURL(new RegExp(`/play\\?date=${todaysDate.replace(/-/g, '_')}$`));
+
+	// Navigate back to Past Games and then Home
+	await page.getByRole('button', { name: '← Back' }).click();
+	await expect(page).toHaveURL(/\/past-games$/);
 	await page.getByRole('button', { name: '← Back' }).click();
 	await expect(page).toHaveURL(/\/$/);
 	await expect(page.getByRole('button', { name: 'Play Daily Game' })).toBeVisible();

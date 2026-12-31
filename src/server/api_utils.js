@@ -6,9 +6,24 @@ dotenv.config();
 const FATSECRET_CLIENT_ID = process.env.FATSECRET_CLIENT_ID;
 const FATSECRET_CLIENT_SECRET = process.env.FATSECRET_CLIENT_SECRET;
 const FATSECRET_INIT_URL = 'https://oauth.fatsecret.com/connect/token';
+const USDA_FDC_API_URL = 'https://api.nal.usda.gov/fdc/v1';
 const GOOGLE_SEARCH_API_KEY = process.env.GOOGLE_SEARCH_API_KEY;
 const GOOGLE_SEARCH_ENGINE_ID = process.env.GOOGLE_SEARCH_ENGINE_ID;
 const GOOGLE_SEARCH_API_URL = 'https://www.googleapis.com/customsearch/v1';
+
+let FATSECRET_IP_BLOCKED = false;
+
+export function isFatSecretIpError(errorOrPayload) {
+	const code = errorOrPayload?.code ?? errorOrPayload?.error?.code;
+	if (Number(code) === 21) {
+		return true;
+	}
+	const message =
+		typeof errorOrPayload === 'string'
+			? errorOrPayload
+			: errorOrPayload?.message || errorOrPayload?.error?.message || '';
+	return /invalid ip address/i.test(String(message));
+}
 
 function assertFatSecretConfig() {
 	const missing = findMissingEnvVars({
@@ -124,8 +139,13 @@ async function getFoodDataFromFatSecret(foodName) {
 	try {
 		let { response, data } = await executeSearch();
 
-		// Refresh token and retry once on auth/HTTP failure or FatSecret error payload
+		// Refresh token and retry once on auth/HTTP failure or non-IP FatSecret error payload
 		if (!response.ok || data?.error) {
+			if (isFatSecretIpError(data?.error)) {
+				FATSECRET_IP_BLOCKED = true;
+				throw new Error(data.error.message || 'FatSecret API rejected runner IP (code 21)');
+			}
+
 			const shouldRetry =
 				response.status === 401 ||
 				!response.ok ||
@@ -142,6 +162,9 @@ async function getFoodDataFromFatSecret(foodName) {
 		}
 
 		if (data?.error) {
+			if (isFatSecretIpError(data.error)) {
+				FATSECRET_IP_BLOCKED = true;
+			}
 			throw new Error(data.error.message || `FatSecret API error (code ${data.error.code})`);
 		}
 
@@ -150,6 +173,137 @@ async function getFoodDataFromFatSecret(foodName) {
 		console.error(`Error fetching food data for ${foodName}:`, error);
 		throw error;
 	}
+}
+
+/**
+ * Compute per-serving calories from a USDA FoodData Central detail record.
+ * Prefers labelNutrients.calories.value, otherwise scales kcal/100g by servingSize or foodPortions[0].gramWeight.
+ *
+ * @param {object} detail
+ * @returns {number|null}
+ */
+export function extractUsdaServingCalories(detail) {
+	if (!detail || typeof detail !== 'object') {
+		return null;
+	}
+
+	const labelCalories = detail?.labelNutrients?.calories?.value;
+	if (typeof labelCalories === 'number' && Number.isFinite(labelCalories) && labelCalories > 0) {
+		return Math.round(labelCalories);
+	}
+
+	const energyNutrient = Array.isArray(detail.foodNutrients)
+		? detail.foodNutrients.find((n) => {
+				const name = n?.nutrient?.name || n?.nutrientName || '';
+				const unit = (n?.nutrient?.unitName || n?.unitName || '').toLowerCase();
+				return name === 'Energy' && unit === 'kcal';
+			})
+		: null;
+	const kcalPer100g = energyNutrient?.amount ?? energyNutrient?.value;
+	if (typeof kcalPer100g !== 'number' || !Number.isFinite(kcalPer100g) || kcalPer100g <= 0) {
+		return null;
+	}
+
+	const servingGrams =
+		typeof detail.servingSize === 'number' &&
+		detail.servingSize > 0 &&
+		String(detail.servingSizeUnit || '').toLowerCase() === 'g'
+			? detail.servingSize
+			: Array.isArray(detail.foodPortions) &&
+				  typeof detail.foodPortions[0]?.gramWeight === 'number' &&
+				  detail.foodPortions[0].gramWeight > 0
+				? detail.foodPortions[0].gramWeight
+				: null;
+
+	if (servingGrams !== null) {
+		return Math.round((kcalPer100g * servingGrams) / 100);
+	}
+
+	return Math.round(kcalPer100g);
+}
+
+/**
+ * Fallback nutrition lookup via USDA FoodData Central (no IP allowlisting required).
+ * Returns a FatSecret-compatible object with food_name, food_description, and food_url.
+ *
+ * @param {string} foodName
+ * @param {{ fetchImpl?: typeof fetch }} [options]
+ * @returns {Promise<object|null>}
+ */
+async function getFoodDataFromUsda(foodName, options = {}) {
+	const fetchImpl = options.fetchImpl || fetch;
+	const apiKey = (process.env.USDA_FDC_API_KEY || 'DEMO_KEY').trim();
+
+	try {
+		const searchUrl = `${USDA_FDC_API_URL}/foods/search?api_key=${encodeURIComponent(apiKey)}&query=${encodeURIComponent(foodName)}&pageSize=3`;
+		const searchRes = await fetchImpl(searchUrl);
+		if (!searchRes.ok) {
+			throw new Error(`USDA FDC search failed (HTTP ${searchRes.status})`);
+		}
+		const searchData = await searchRes.json();
+		const candidates = Array.isArray(searchData?.foods) ? searchData.foods : [];
+		if (candidates.length === 0) {
+			return null;
+		}
+
+		for (const candidate of candidates) {
+			if (!candidate?.fdcId) continue;
+			const detailUrl = `${USDA_FDC_API_URL}/food/${candidate.fdcId}?api_key=${encodeURIComponent(apiKey)}`;
+			const detailRes = await fetchImpl(detailUrl);
+			if (!detailRes.ok) continue;
+			const detail = await detailRes.json();
+			const calories = extractUsdaServingCalories(detail);
+			if (calories !== null && calories > 0) {
+				const servingModifier = detail?.foodPortions?.[0]?.modifier
+					? `1 ${detail.foodPortions[0].modifier}`
+					: '1 serving';
+				return {
+					food_name: detail.description || candidate.description || foodName,
+					food_description: `Per ${servingModifier} - Calories: ${calories}kcal`,
+					food_url: `https://fdc.nal.usda.gov/food-details/${candidate.fdcId}/nutrients`,
+					source: 'usda',
+				};
+			}
+		}
+
+		return null;
+	} catch (error) {
+		console.error(
+			`Error fetching USDA fallback data for ${foodName}:`,
+			error instanceof Error ? error.message : error
+		);
+		return null;
+	}
+}
+
+/**
+ * Fetch nutrition data from FatSecret first, automatically falling back to USDA FoodData Central
+ * if FatSecret is IP-blocked (e.g. GitHub Actions dynamic runner IP) or returns no match.
+ *
+ * @param {string} foodName
+ * @returns {Promise<object|null>}
+ */
+async function getFoodDataWithFallback(foodName) {
+	if (!FATSECRET_IP_BLOCKED) {
+		try {
+			const fatSecretData = await getFoodDataFromFatSecret(foodName);
+			if (fatSecretData !== null) {
+				return fatSecretData;
+			}
+		} catch (error) {
+			if (isFatSecretIpError(error)) {
+				console.warn(
+					'FatSecret API blocked this runner IP (code 21); switching to USDA FoodData Central fallback for remaining items.'
+				);
+			} else {
+				console.warn(
+					`FatSecret lookup failed for "${foodName}", falling back to USDA FoodData Central.`
+				);
+			}
+		}
+	}
+
+	return getFoodDataFromUsda(foodName);
 }
 
 /**
@@ -203,6 +357,8 @@ async function getImageFromGoogle(foodName) {
 export {
 	initFatSecretApi,
 	getFoodDataFromFatSecret,
+	getFoodDataFromUsda,
+	getFoodDataWithFallback,
 	getImageCandidatesFromGoogle,
 	getImageFromGoogle,
 };

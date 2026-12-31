@@ -2,17 +2,20 @@ export interface FoodItem {
 	name: string;
 	calories: number | null;
 	imageUrl?: string;
+	sourceUrl?: string;
 }
 
 export const mapFirebaseFoodItem = (item: {
 	name: string;
 	calories: number;
 	imageUrl: string;
+	sourceUrl?: string;
 }): FoodItem => {
 	return {
 		name: item.name,
 		calories: item.calories,
 		imageUrl: item.imageUrl,
+		...(item.sourceUrl ? { sourceUrl: item.sourceUrl } : {}),
 	};
 };
 
@@ -26,6 +29,7 @@ export interface DailyFood {
 
 export interface Game {
 	scores: number[];
+	guesses?: number[];
 	gameCompleted: boolean;
 }
 

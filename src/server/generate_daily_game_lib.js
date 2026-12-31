@@ -10,12 +10,13 @@ import { initializeApp, getApps } from 'firebase/app';
 import { collection, getFirestore, getDocs } from 'firebase/firestore';
 import {
 	initFatSecretApi,
-	getFoodDataFromFatSecret,
+	getFoodDataWithFallback,
 	getImageCandidatesFromGoogle,
 } from './api_utils.js';
 import { generateContent } from './gemini_server.js';
 import {
 	dateToUnderscore,
+	extractFatSecretUrl,
 	getTodaysDateAsUnderscoreString,
 	parseCaloriesFromJson,
 } from '../utils.js';
@@ -39,6 +40,7 @@ const firebaseConfig = {
 export const FOODS_PER_GAME = 5;
 export const DEFAULT_LOOKAHEAD_DAYS = 7;
 export const MAX_LOOKAHEAD_DAYS = 30;
+export const MAX_DATE_GENERATION_ATTEMPTS = 3;
 export const MIN_VALID_CALORIES = 1;
 export const MAX_VALID_CALORIES = 10_000;
 const CLIENT_APP_NAME = 'generate-daily-game';
@@ -648,12 +650,13 @@ export function parseServiceAccountJson(rawValue) {
  */
 async function processFoodItem(foodName, options = {}) {
 	try {
-		const foodData = await getFoodDataFromFatSecret(foodName);
+		const foodData = await getFoodDataWithFallback(foodName);
 		if (foodData === null) {
 			console.log(`Failed to get calories for ${foodName}, skipping...`);
 			return null;
 		}
-		const calories = parseCaloriesFromJson(foodData);
+		const calories = parseCaloriesFromJson(foodData, foodName);
+		const sourceUrl = extractFatSecretUrl(foodData);
 		const calorieCheck = validateCalorieValue(calories);
 		if (!calorieCheck.ok) {
 			console.log(
@@ -665,7 +668,7 @@ async function processFoodItem(foodName, options = {}) {
 		// Get image candidates from Google and prefer the first one returning HTTP 200
 		console.log(`Fetching image for: ${foodName}`);
 		const imageCandidates = await getImageCandidatesFromGoogle(foodName);
-		let selectedImageUrl = imageCandidates[0] || '';
+		let selectedImageUrl = '';
 
 		for (const candidateUrl of imageCandidates) {
 			const check = await validateImageUrl(candidateUrl, options);
@@ -679,13 +682,15 @@ async function processFoodItem(foodName, options = {}) {
 		}
 
 		if (!selectedImageUrl) {
-			console.log(`Warning: No image found for ${foodName}`);
+			console.log(`Warning: No valid HTTP 200 image found for ${foodName}, skipping...`);
+			return null;
 		}
 
 		return {
 			name: foodName,
 			calories: calories,
 			imageUrl: selectedImageUrl,
+			...(sourceUrl ? { sourceUrl } : {}),
 		};
 	} catch (error) {
 		console.error(`Error processing food item "${foodName}":`, error);
@@ -927,26 +932,75 @@ export async function generateDailyGame(options = {}) {
 	const processFoodItemImpl = options.processFoodItemImpl || processFoodItem;
 	const uploadToFirebaseImpl = options.uploadToFirebaseImpl || uploadToFirebase;
 
-	// Step 3: Initialize FatSecret API and fetch existing foods in parallel
+	// Step 3: Initialize FatSecret API (best-effort; USDA fallback handles IP-blocked runners) and fetch existing foods
 	const [, firebaseFoods] = await Promise.all([
-		initFatSecretImpl(),
+		Promise.resolve()
+			.then(() => initFatSecretImpl())
+			.catch((error) => {
+				console.warn(
+					'FatSecret API initialization failed; will use USDA FoodData Central fallback:',
+					error instanceof Error ? error.message : error
+				);
+			}),
 		fetchExistingFoodNamesImpl(),
 	]);
 	const knownFoodNames = [...firebaseFoods];
 	console.log(`Fetched ${knownFoodNames.length} foods from Firebase`);
 
-	// Step 4: Generate, process, and either stage to disk or validate and upload each date
+	// Step 4: Generate, process (with replacement retries for any failed items), and stage or upload each date
+	const maxAttempts =
+		Number.isInteger(options.maxAttempts) && options.maxAttempts > 0
+			? options.maxAttempts
+			: MAX_DATE_GENERATION_ATTEMPTS;
 	const generatedDates = [];
 	const stagedGames = [];
 	for (const date of datesToGenerate) {
 		console.log(`\nGenerating daily game for ${date}...`);
 
-		const foodNames = await generateFoodNamesImpl(FOODS_PER_GAME, knownFoodNames);
-		console.log(`Generated ${foodNames.length} food names: ${foodNames.join('\n')}\n`);
+		const collectedFoods = [];
+		const attemptedNames = new Set();
 
-		const processedFoods = await Promise.all(
-			foodNames.map((foodName) => processFoodItemImpl(foodName, options))
-		);
+		for (
+			let attempt = 1;
+			attempt <= maxAttempts && collectedFoods.length < FOODS_PER_GAME;
+			attempt += 1
+		) {
+			const needed = FOODS_PER_GAME - collectedFoods.length;
+			const exclusionList = [...knownFoodNames, ...attemptedNames];
+			const foodNames = await generateFoodNamesImpl(needed, exclusionList);
+			console.log(
+				`Attempt ${attempt}/${maxAttempts}: generated ${foodNames.length} food name(s): ${foodNames.join(', ')}`
+			);
+
+			for (const name of foodNames) {
+				attemptedNames.add(name);
+			}
+
+			const batchResults = await Promise.all(
+				foodNames.map((foodName) => processFoodItemImpl(foodName, options))
+			);
+
+			for (const food of batchResults) {
+				if (
+					food &&
+					typeof food === 'object' &&
+					validateCalorieValue(food.calories).ok &&
+					typeof food.imageUrl === 'string' &&
+					food.imageUrl.trim() &&
+					collectedFoods.length < FOODS_PER_GAME
+				) {
+					collectedFoods.push(food);
+				}
+			}
+		}
+
+		if (collectedFoods.length < FOODS_PER_GAME) {
+			throw new Error(
+				`Failed to generate ${FOODS_PER_GAME} valid foods for ${date} after ${maxAttempts} attempt(s) (got ${collectedFoods.length}).`
+			);
+		}
+
+		const processedFoods = collectedFoods;
 		console.log(processedFoods);
 
 		if (options.stage) {

@@ -91,10 +91,12 @@ export function deleteAllCookies(): void {
 export function setGameCookie(
 	scores: number[],
 	dateString: string,
-	gameCompleted: boolean
+	gameCompleted: boolean,
+	guesses?: number[]
 ) {
 	const cookieValue = JSON.stringify({
 		scores: scores,
+		...(Array.isArray(guesses) ? { guesses } : {}),
 		date: dateString,
 		gameCompleted: gameCompleted,
 	});
@@ -123,8 +125,14 @@ export function getGameFromCookie(underscoreDate: string): Game | null {
 		) {
 			return null;
 		}
+		const validGuesses =
+			Array.isArray(parsed.guesses) &&
+			parsed.guesses.every((g) => typeof g === 'number' && Number.isFinite(g))
+				? parsed.guesses
+				: undefined;
 		return {
 			scores: parsed.scores,
+			...(validGuesses ? { guesses: validGuesses } : {}),
 			gameCompleted: Boolean(parsed.gameCompleted),
 		};
 	} catch {

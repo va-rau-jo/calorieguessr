@@ -84,12 +84,14 @@ export async function fetchDailyFoodByDate(
 		if (docSnap.exists()) {
 			const data = docSnap.data();
 			const rawFoods = Array.isArray(data?.foods) ? data.foods : [];
-			const items = rawFoods.map((item: { name?: string; calories?: number; imageUrl?: string }) =>
-				mapFirebaseFoodItem({
-					name: item?.name ?? '',
-					calories: typeof item?.calories === 'number' ? item.calories : 0,
-					imageUrl: item?.imageUrl ?? '',
-				})
+			const items = rawFoods.map(
+				(item: { name?: string; calories?: number; imageUrl?: string; sourceUrl?: string }) =>
+					mapFirebaseFoodItem({
+						name: item?.name ?? '',
+						calories: typeof item?.calories === 'number' ? item.calories : 0,
+						imageUrl: item?.imageUrl ?? '',
+						sourceUrl: typeof item?.sourceUrl === 'string' ? item.sourceUrl : undefined,
+					})
 			);
 			return { items, resolvedDate: docSnap.id };
 		}
@@ -124,12 +126,14 @@ export async function fetchAllDailyFoods(): Promise<DailyFoodEntry[]> {
 		const rawFoods = Array.isArray(data?.foods) ? data.foods : [];
 		entries.push({
 			date: docSnap.id,
-			items: rawFoods.map((item: { name?: string; calories?: number; imageUrl?: string }) =>
-				mapFirebaseFoodItem({
-					name: item?.name ?? '',
-					calories: typeof item?.calories === 'number' ? item.calories : 0,
-					imageUrl: item?.imageUrl ?? '',
-				})
+			items: rawFoods.map(
+				(item: { name?: string; calories?: number; imageUrl?: string; sourceUrl?: string }) =>
+					mapFirebaseFoodItem({
+						name: item?.name ?? '',
+						calories: typeof item?.calories === 'number' ? item.calories : 0,
+						imageUrl: item?.imageUrl ?? '',
+						sourceUrl: typeof item?.sourceUrl === 'string' ? item.sourceUrl : undefined,
+					})
 			),
 		});
 	});
